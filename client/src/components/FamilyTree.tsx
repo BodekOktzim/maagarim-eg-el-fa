@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Download, GitBranch, Info, ShieldCheck, UserRound, UsersRound, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { toPng } from "html-to-image";
 
 export type TreePerson = {
   id: string;
@@ -102,41 +103,23 @@ function buildExportPositions(data: FamilyTreeData, centralId: string) {
   return { people, positions, cardWidth, cardHeight, width: 2250, height: 1120 };
 }
 
-async function downloadFamilyTreeImage(data: FamilyTreeData, centralId: string) {
-  const layout = buildExportPositions(data, centralId);
-  const { people, positions, cardWidth, cardHeight, width, height } = layout;
-  const lines = data.relationships.flatMap((relationship) => {
-    const from = positions.get(relationship.personAId); const to = positions.get(relationship.personBId);
-    if (!from || !to) return [];
-    return [`<path d="M ${from.x + cardWidth / 2} ${from.y + cardHeight / 2} C ${from.x + cardWidth / 2} ${(from.y + to.y) / 2}, ${to.x + cardWidth / 2} ${(from.y + to.y) / 2}, ${to.x + cardWidth / 2} ${to.y + cardHeight / 2}" fill="none" stroke="#d96b9b" stroke-opacity=".62" stroke-width="3"/>`];
-  }).join("");
-  const cards = Array.from(positions.entries()).map(([id, position]) => {
-    const person = people.get(id)!; const central = id === centralId;
-    const x = position.x; const y = position.y; const right = x + cardWidth - 18;
-    return `<g><rect x="${x}" y="${y}" width="${cardWidth}" height="${cardHeight}" rx="20" fill="${central ? "#5b1f43" : "#281420"}" stroke="${central ? "#ff5b9b" : "#b84f80"}" stroke-width="${central ? 4 : 2}"/><text x="${right}" y="${y + 25}" text-anchor="end" fill="#ffb6d3" font-size="13" font-family="Arial, sans-serif">${escapeSvg(position.relation)}</text><text x="${right}" y="${y + 54}" text-anchor="end" fill="#ffffff" font-size="18" font-weight="700" font-family="Arial, sans-serif">${escapeSvg(person.fullName || "ללא שם")}</text><text x="${right}" y="${y + 81}" text-anchor="end" fill="#f4c5d8" font-size="12" font-family="Arial, sans-serif">ת״ז: ${escapeSvg(person.nationalId ?? "לא נמצא")}</text><text x="${right}" y="${y + 103}" text-anchor="end" fill="#d4a9bb" font-size="11" font-family="Arial, sans-serif">${escapeSvg(person.sourceNames?.join(" · ") || "מקור לא נמצא")}</text></g>`;
-  }).join("");
-  const title = people.get(centralId)?.fullName ?? centralId;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" direction="rtl"><rect width="100%" height="100%" fill="#150d14"/><text x="${width - 54}" y="${height - 34}" text-anchor="end" fill="#ffb6d3" font-size="20" font-family="Arial, sans-serif">מפת קשרים משפחתיים · ${escapeSvg(title)}</text>${lines}${cards}</svg>`;
-  const svgBlob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-  const svgUrl = URL.createObjectURL(svgBlob);
-  try {
-    const image = new Image();
-    image.decoding = "async";
-    image.src = svgUrl;
-    await new Promise<void>((resolve, reject) => { image.onload = () => resolve(); image.onerror = () => reject(new Error("image_load_failed")); });
-    const scale = 2;
-    const canvas = document.createElement("canvas");
-    canvas.width = width * scale; canvas.height = height * scale;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("canvas_unavailable");
-    context.fillStyle = "#150d14"; context.fillRect(0, 0, canvas.width, canvas.height); context.scale(scale, scale); context.drawImage(image, 0, 0, width, height);
-    const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("png_export_failed")), "image/png"));
-    const pngUrl = URL.createObjectURL(png);
-    const link = document.createElement("a"); link.href = pngUrl; link.download = `family-tree-${centralId}.png`; link.click();
-    window.setTimeout(() => URL.revokeObjectURL(pngUrl), 3000);
-  } finally {
-    URL.revokeObjectURL(svgUrl);
-  }
+async function downloadFamilyTreeImage(element: HTMLElement, centralId: string) {
+  const width = Math.max(element.scrollWidth, element.clientWidth);
+  const height = Math.max(element.scrollHeight, element.clientHeight);
+  const pngUrl = await toPng(element, {
+    backgroundColor: "#150d14",
+    width,
+    height,
+    canvasWidth: width * 3,
+    canvasHeight: height * 3,
+    pixelRatio: 1,
+    cacheBust: true,
+  });
+  const link = document.createElement("a");
+  link.href = pngUrl;
+  link.download = `family-tree-${centralId}.png`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(pngUrl), 5000);
 }
 
 function PersonCard({
@@ -285,6 +268,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
 }
 
 export default function FamilyTree({ data, centralId, onSelect }: FamilyTreeProps) {
+  const treeRef = useRef<HTMLElement>(null);
   const [detail, setDetail] = useState<{ id: string; placement: DetailPlacement } | null>(null);
   useEffect(() => setDetail(null), [centralId]);
   const personById = useMemo(() => new Map(data.people.map((person) => [person.id, person])), [data.people]);
@@ -351,10 +335,10 @@ export default function FamilyTree({ data, centralId, onSelect }: FamilyTreeProp
   );
 
   return (
-    <section className="family-tree-shell overflow-hidden rounded-[28px] border border-[#f06298]/20 bg-[#150d14] text-white shadow-[0_24px_80px_rgba(21,13,20,0.4)]">
+    <section ref={treeRef} className="family-tree-shell overflow-hidden rounded-[28px] border border-[#f06298]/20 bg-[#150d14] text-white shadow-[0_24px_80px_rgba(21,13,20,0.4)]">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-7">
         <div><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#ff9fc1]"><GitBranch size={14}/> מפת קשרים משפחתיים</div><p className="mt-1 text-sm text-white/55">לחצו על כרטיס לפרטים; בכרטיס הפרטים אפשר לבחור למרכז את העץ באדם הזה.</p></div>
-        <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => downloadFamilyTreeImage(data, centralId)} className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-cyan-200/20 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-300/20"><Download size={14}/>הורד עץ כתמונה</button><Badge className="border border-emerald-300/20 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/10"><ShieldCheck size={13} className="ml-1"/> VERIFIED / SOURCE-BACKED</Badge></div>
+        <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => { if (treeRef.current) void downloadFamilyTreeImage(treeRef.current, centralId); }} className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-cyan-200/20 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-300/20"><Download size={14}/>הורד עץ כתמונה</button><Badge className="border border-emerald-300/20 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/10"><ShieldCheck size={13} className="ml-1"/> VERIFIED / SOURCE-BACKED</Badge></div>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 border-b border-[#f06298]/10 bg-[#23121d]/70 px-4 py-3 text-center text-xs leading-relaxed text-[#f3bfd1]/80 min-[900px]:hidden">
         <span>בטלפון העץ מוצג בעמודה. אפשר לבחור „אתר למחשב” בדפדפן כדי לראות פריסה רחבה יותר.</span>
