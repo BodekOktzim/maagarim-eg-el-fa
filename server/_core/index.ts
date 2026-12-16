@@ -18,6 +18,7 @@ import { accessStats, bootstrapAdmin, createAccessCode, decryptSecret, getAccess
 import { activateAccessCode, consumeSearch, getUserAccess, loginUser, logoutUser, registerUser, createManagedUser, listUsers, setUserStatus, deleteUser, revokeUserSessions, resetUserPassword, revealUserPassword } from "../user-auth";
 import { requireUser, requireUserSearch } from "../linked-account-auth";
 import { getSiteSettings, updateSiteSettings, type AccessMode } from "../site-settings";
+import { askAdminAssistant, type AssistantMessage } from "../admin-assistant";
 import { isLinkedAdmin } from "../access-auth";
 import { allowedWebOrigin, clampByteRange, rangeTotalBytes, setRangeResponseHeaders, setWebCors } from "./web-cors";
 
@@ -92,6 +93,7 @@ async function startServer() {
     app.post("/api/admin/logout", async (req, res) => { await logoutAdmin(pool, req, res); res.json({ success: true }); });
     app.get("/api/admin/site-settings", requireAdmin(pool), async (_req, res) => { res.json(await siteSettings()); });
     app.put("/api/admin/site-settings", requireAdmin(pool), async (req, res) => { try { const settings = await updateSiteSettings(pool, { accessMode: req.body?.accessMode as AccessMode, turnstileEnabled: Boolean(req.body?.turnstileEnabled), registrationEnabled: Boolean(req.body?.registrationEnabled) }); res.json(settings); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "שמירת הגדרות האתר נכשלה." }); } });
+    app.post("/api/admin/assistant", requireAdmin(pool), async (req, res) => { try { const message = String(req.body?.message ?? "").trim(); if (!message || message.length > 8000) return res.status(400).json({ error: "יש להזין הודעה באורך תקין." }); const history = Array.isArray(req.body?.history) ? req.body.history.filter((item: any) => (item?.role === "user" || item?.role === "assistant") && typeof item?.content === "string").slice(-12) as AssistantMessage[] : []; res.json(await askAdminAssistant(message, history)); } catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : "העוזר אינו זמין כרגע." }); } });
     app.post("/api/admin/users", requireAdmin(pool), async (req, res) => { try { res.status(201).json(await createManagedUser(pool, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "יצירת המשתמש נכשלה." }); } });
     app.get("/api/admin/stats", requireAdmin(pool), async (_req, res) => { res.json(await accessStats(pool)); });
     app.post("/api/admin/stats/reset", requireAdmin(pool), async (_req, res) => { res.json(await resetAccessStats(pool)); });

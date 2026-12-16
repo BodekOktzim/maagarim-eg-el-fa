@@ -27,8 +27,8 @@ export async function getSiteSettings(pool: Pool): Promise<SiteSettings> {
   const accessMode: AccessMode = rawMode === "access_code" || rawMode === "account" ? rawMode : "public";
   return {
     accessMode,
-    turnstileEnabled: false,
-      registrationEnabled: asBoolean(values.get("registration_enabled"), DEFAULTS.registrationEnabled),
+    turnstileEnabled: asBoolean(values.get("turnstile_enabled"), DEFAULTS.turnstileEnabled),
+    registrationEnabled: asBoolean(values.get("registration_enabled"), DEFAULTS.registrationEnabled),
   };
 }
 
@@ -44,8 +44,8 @@ export async function updateSiteSettings(pool: Pool, input: Partial<SiteSettings
   const current = await getSiteSettings(pool);
   const next: SiteSettings = {
     accessMode: input.accessMode === "public" || input.accessMode === "access_code" || input.accessMode === "account" ? input.accessMode : current.accessMode,
-    turnstileEnabled: false,
-      registrationEnabled: typeof input.registrationEnabled === "boolean" ? input.registrationEnabled : current.registrationEnabled,
+    turnstileEnabled: typeof input.turnstileEnabled === "boolean" ? input.turnstileEnabled : current.turnstileEnabled,
+    registrationEnabled: typeof input.registrationEnabled === "boolean" ? input.registrationEnabled : current.registrationEnabled,
   };
   await pool.query(
     "INSERT INTO site_settings(setting_key, setting_value, updated_at) VALUES ($1,$2,now()) ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = now()",
