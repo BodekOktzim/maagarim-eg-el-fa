@@ -15,6 +15,8 @@ legacy_workers=($(find . -maxdepth 1 -type f -name 'service-worker-*.js' -printf
 rm -f service-worker.js pwa-version.json
 cp -a dist/public/. .
 cp -a index.html 404.html
+mkdir -p admin
+cp -f index.html admin/index.html
 rm -rf __manus__
 touch .nojekyll
 node --input-type=module -e 'import fs from "node:fs"; const file = "manifest.webmanifest"; const manifest = JSON.parse(fs.readFileSync(file, "utf8")); manifest.id = "/maagarim-eg-el-fa/"; manifest.start_url = "/maagarim-eg-el-fa/?source=pwa"; manifest.scope = "/maagarim-eg-el-fa/"; fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");'
