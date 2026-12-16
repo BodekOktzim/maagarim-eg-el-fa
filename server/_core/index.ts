@@ -189,6 +189,11 @@ async function startServer() {
   registerStorageProxy(app);
   registerOAuthRoutes(app);
   // tRPC API
+  app.use("/api/trpc", (req, res, next) => {
+    setWebCors(req, res);
+    if (req.method === "OPTIONS") { res.status(204).end(); return; }
+    next();
+  });
   app.use(
     "/api/trpc",
     createExpressMiddleware({
