@@ -268,7 +268,7 @@ function SectionTitle({ children }: { children: ReactNode }) {
 }
 
 export default function FamilyTree({ data, centralId, onSelect }: FamilyTreeProps) {
-  const treeRef = useRef<HTMLElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
   const [detail, setDetail] = useState<{ id: string; placement: DetailPlacement } | null>(null);
   useEffect(() => setDetail(null), [centralId]);
   const personById = useMemo(() => new Map(data.people.map((person) => [person.id, person])), [data.people]);
@@ -335,7 +335,7 @@ export default function FamilyTree({ data, centralId, onSelect }: FamilyTreeProp
   );
 
   return (
-    <section ref={treeRef} className="family-tree-shell overflow-hidden rounded-[28px] border border-[#f06298]/20 bg-[#150d14] text-white shadow-[0_24px_80px_rgba(21,13,20,0.4)]">
+    <section className="family-tree-shell overflow-hidden rounded-[28px] border border-[#f06298]/20 bg-[#150d14] text-white shadow-[0_24px_80px_rgba(21,13,20,0.4)]">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 px-5 py-4 sm:px-7">
         <div><div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#ff9fc1]"><GitBranch size={14}/> מפת קשרים משפחתיים</div><p className="mt-1 text-sm text-white/55">לחצו על כרטיס לפרטים; בכרטיס הפרטים אפשר לבחור למרכז את העץ באדם הזה.</p></div>
         <div className="flex flex-wrap items-center gap-2"><button type="button" onClick={() => { if (treeRef.current) void downloadFamilyTreeImage(treeRef.current, centralId); }} className="inline-flex min-h-9 items-center gap-2 rounded-xl border border-cyan-200/20 bg-cyan-300/10 px-3 text-xs font-semibold text-cyan-100 transition hover:bg-cyan-300/20"><Download size={14}/>הורד עץ כתמונה</button><Badge className="border border-emerald-300/20 bg-emerald-400/10 text-emerald-200 hover:bg-emerald-400/10"><ShieldCheck size={13} className="ml-1"/> VERIFIED / SOURCE-BACKED</Badge></div>
@@ -355,7 +355,7 @@ export default function FamilyTree({ data, centralId, onSelect }: FamilyTreeProp
           </PopoverContent>
         </Popover>
       </div>
-      <div className="tree-scroll overflow-x-auto px-3 py-6 sm:px-6 sm:py-8">
+      <div ref={treeRef} className="tree-scroll overflow-x-auto px-3 py-6 sm:px-6 sm:py-8">
         <div className="tree-stage mx-auto w-full min-w-0 max-w-[1480px] space-y-6 min-[900px]:min-w-[1040px]" dir="rtl">
           <div className="grid grid-cols-1 gap-3 min-[900px]:grid-cols-3 min-[900px]:gap-5">
             <section className="tree-side-branch space-y-4 rounded-[22px] border border-[#e56a9c]/15 bg-[#e56a9c]/[0.025] p-4">
