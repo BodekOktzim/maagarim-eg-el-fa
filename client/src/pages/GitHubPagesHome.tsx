@@ -18,7 +18,6 @@ import {
 import { normalizeWebPhonePayload, type PhoneIntelligence, type WebEntityGroup, type WebSearchResult } from "@/lib/web-phone-contract";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "https://maagarim-web-search-api-k902.onrender.com").replace(/\/$/, "");
-const TURNSTILE_SITE_KEY = import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "";
 const normalizeId = (value: string) => value.replace(/\D/g, "");
 const SOURCE_OPTIONS: { id: SourceFilter; label: string }[] = [
   { id: "all", label: "הכול" },
@@ -92,7 +91,6 @@ function TextMatchModeSelector({ mode, onChange }: { mode: TextMatchMode; onChan
 
 export default function GitHubPagesHome() {
   const [accessMode, setAccessMode] = useState<"public" | "access_code" | "account">("public");
-  const [turnstileEnabled, setTurnstileEnabled] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
   const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(0);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
@@ -107,11 +105,6 @@ export default function GitHubPagesHome() {
   const [quotaNow, setQuotaNow] = useState(() => Date.now());
   const [password, setPassword] = useState("");
   const [passwordError, setPasswordError] = useState("");
-  const [turnstileSiteKey, setTurnstileSiteKey] = useState(TURNSTILE_SITE_KEY);
-  const [captchaToken, setCaptchaToken] = useState("");
-  const [captchaError, setCaptchaError] = useState("");
-  const captchaContainerRef = useRef<HTMLDivElement>(null);
-  const captchaWidgetIdRef = useRef<string | number | null>(null);
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
@@ -163,47 +156,16 @@ export default function GitHubPagesHome() {
   useEffect(() => {
     void fetch(`${API_BASE}/api/public-config`, { credentials: "omit" }).then(async (response) => {
       if (!response.ok) return;
-      const config = await response.json() as { turnstileSiteKey?: string; accessMode?: "public" | "access_code" | "account"; turnstileEnabled?: boolean; registrationEnabled?: boolean };
+      const config = await response.json() as { accessMode?: "public" | "access_code" | "account"; registrationEnabled?: boolean };
       const nextMode = config.accessMode ?? "public";
       setAccessMode(nextMode);
-      setTurnstileEnabled(Boolean(config.turnstileEnabled));
       setRegistrationEnabled(Boolean(config.registrationEnabled));
-      if (config.turnstileSiteKey) setTurnstileSiteKey(config.turnstileSiteKey);
       if (nextMode === "public") { setAccountAuthenticated(true); setSessionStartedAt(0); }
       if (nextMode === "access_code") { setAccountAuthenticated(true); setSessionStartedAt(null); }
       if (nextMode === "account") { setAccountAuthenticated(false); setSessionStartedAt(0); }
-    }).catch(() => setCaptchaError("לא ניתן לטעון את הגדרות הגישה. נסה לרענן את הדף."));
+    }).catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    if (accountAuthenticated || accessMode !== "account" || !turnstileEnabled || !turnstileSiteKey || !captchaContainerRef.current) return;
-    let disposed = false;
-    let timer: number | undefined;
-    const render = () => {
-      const turnstile = (window as Window & { turnstile?: { render: (element: HTMLElement, options: Record<string, unknown>) => string | number } }).turnstile;
-      if (disposed || !turnstile || !captchaContainerRef.current || captchaWidgetIdRef.current !== null) return Boolean(turnstile);
-      captchaWidgetIdRef.current = turnstile.render(captchaContainerRef.current, {
-        sitekey: turnstileSiteKey,
-        callback: (token: string) => { setCaptchaToken(token); setCaptchaError(""); },
-        "expired-callback": () => { setCaptchaToken(""); setCaptchaError("האימות פג. יש לבצע אותו שוב."); },
-        "error-callback": () => { setCaptchaToken(""); setCaptchaError("Turnstile לא נטען. נסה לרענן או לבטל חוסם פרסומות."); },
-      });
-      return true;
-    };
-    const existing = document.querySelector<HTMLScriptElement>("script[data-turnstile]");
-    if (!existing) {
-      const script = document.createElement("script");
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.dataset.turnstile = "true";
-      script.onerror = () => setCaptchaError("לא ניתן לטעון את האימות האנושי. בדוק חוסם פרסומות.");
-      document.head.appendChild(script);
-    }
-    timer = window.setInterval(() => { if (render() && timer) window.clearInterval(timer); }, 250);
-    render();
-    return () => { disposed = true; if (timer) window.clearInterval(timer); captchaWidgetIdRef.current = null; };
-  }, [accountAuthenticated, accessMode, turnstileEnabled, turnstileSiteKey]);
 
   useEffect(() => {
     if (accessMode !== "account") return;
@@ -281,10 +243,9 @@ export default function GitHubPagesHome() {
       const response = await fetch(`${API_BASE}${endpoint}`, { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "include", body: JSON.stringify(body) });
       const payload = await response.json() as { expiresAt?: string | null; error?: string };
       if (!response.ok) {
-        setCaptchaToken("");
         throw new Error(payload.error || "הכניסה נכשלה.");
       }
-      setPassword(""); setCaptchaToken("");
+      setPassword("");
       if (accountMode === "register") { setAccountMode("login"); setPasswordError("ההרשמה הצליחה. התחבר כדי להמשיך."); return; }
       setAccountAuthenticated(true); setAccountUser({ username: accountUsername, isAdmin: Boolean((payload as { isAdmin?: boolean }).isAdmin) }); setSessionStartedAt(0); setSessionExpiresAt(payload.expiresAt ? Date.parse(payload.expiresAt) : null);
     } catch (error) { setPasswordError(error instanceof Error ? error.message : "הכניסה נכשלה."); }
