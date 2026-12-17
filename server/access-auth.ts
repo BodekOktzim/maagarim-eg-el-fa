@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { promisify } from "node:util";
 import { parse as parseCookie } from "cookie";
@@ -15,6 +15,21 @@ type SessionRecord = { id: string; access_code_id: string; expires_at: Date | nu
 type AdminRecord = { id: string; email: string; password_hash: string; status: string; user_id?: string | null };
 
 export function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
+export function hashSearchDetails(value: string) { return hashToken(value.trim()); }
+export function createSearchTicket(input: { searchId: string; principalId: string; sessionId: string; queryHash: string; expiresAt: string }) {
+  const payload = Buffer.from(JSON.stringify(input), "utf8").toString("base64url");
+  const signature = createHmac("sha256", encryptionKey()).update(payload).digest("base64url");
+  return `${payload}.${signature}`;
+}
+export function verifySearchTicket(ticket: string) {
+  const [payload, signature] = ticket.split(".");
+  if (!payload || !signature) return null;
+  const expected = createHmac("sha256", encryptionKey()).update(payload).digest("base64url");
+  const actual = Buffer.from(signature);
+  const wanted = Buffer.from(expected);
+  if (actual.length !== wanted.length || !timingSafeEqual(actual, wanted)) return null;
+  try { return JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { searchId: string; principalId: string; sessionId: string; queryHash: string; expiresAt: string }; } catch { return null; }
+}
 export function requestIp(req: Request) { return String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim().slice(0, 200); }
 export function userAgent(req: Request) { return String(req.headers["user-agent"] ?? "").slice(0, 1000); }
 function cookieOptions(maxAgeSeconds?: number) { return { httpOnly: true, secure: true, sameSite: "none" as const, path: "/", ...(maxAgeSeconds == null ? {} : { maxAge: maxAgeSeconds * 1000 }) }; }
@@ -57,7 +72,6 @@ export function decryptSecret(encoded: string) {
   return Buffer.concat([decipher.update(Buffer.from(dataText, "base64url")), decipher.final()]).toString("utf8");
 }
 
-export async function verifyTurnstile(_token: unknown, _ip: string) { return true; }
 
 async function logEvent(pool: Pool, eventType: string, fields: { accessCodeId?: string; accessSessionId?: string; adminId?: string; ip?: string; userAgent?: string; metadata?: unknown }) {
   await pool.query("INSERT INTO login_events(event_type, access_code_id, access_session_id, admin_id, ip, user_agent, metadata) VALUES($1,$2,$3,$4,$5,$6,$7)", [eventType, fields.accessCodeId ?? null, fields.accessSessionId ?? null, fields.adminId ?? null, fields.ip ?? null, fields.userAgent ?? null, fields.metadata ?? {}]);
@@ -96,9 +110,8 @@ export async function isLinkedAdmin(pool: Pool, userId: string) {
   return Boolean(result.rows[0]);
 }
 
-export async function loginWithAccessCode(pool: Pool, req: Request, res: Response, input: { password: string; captchaToken?: string; turnstileEnabled?: boolean }) {
+export async function loginWithAccessCode(pool: Pool, req: Request, res: Response, input: { password: string }) {
   const ip = requestIp(req);
-  if (input.turnstileEnabled !== false && !(await verifyTurnstile(input.captchaToken, ip))) { await logEvent(pool, "login_failed", { ip, userAgent: userAgent(req), metadata: { reason: "captcha" } }); throw new Error("האימות האנושי נכשל."); }
   const candidates = await pool.query<AccessRecord>("SELECT id, code_hash, label, validity_kind, validity_seconds, status FROM access_codes WHERE status = 'active' AND deleted_at IS NULL");
   let matched: AccessRecord | undefined;
   for (const candidate of candidates.rows) if (await verifySecret(input.password, candidate.code_hash)) { matched = candidate; break; }
@@ -112,6 +125,36 @@ export async function loginWithAccessCode(pool: Pool, req: Request, res: Respons
   await logEvent(pool, "login_success", { accessCodeId: matched.id, accessSessionId: session.rows[0].id, ip, userAgent: userAgent(req) });
   setCookie(res, ACCESS_COOKIE, token, sessionLifetimeSeconds);
   return { expiresAt: expiresAt?.toISOString() ?? null, label: matched.label };
+}
+
+export async function consumeAccessSearch(pool: Pool, req: Request) {
+  const session = await getAccessSession(pool, req);
+  if (!session) throw new Error("נדרשת סיסמת גישה.");
+  const searchId = String(req.headers["x-maagarim-search-id"] ?? "").trim();
+  if (!searchId || searchId.length > 160) throw new Error("מזהה חיפוש אינו תקין.");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const details = String(req.headers["x-maagarim-search-details"] ?? "").trim();
+    if (!details || details.length > 1000) throw new Error("פרטי חיפוש אינם תקינים.");
+    const queryHash = hashSearchDetails(details);
+    const existing = (await client.query("SELECT access_code_id, session_id, query_hash, expires_at FROM search_consumptions WHERE search_id = $1 FOR UPDATE", [searchId])).rows[0];
+    if (existing) {
+      if (existing.access_code_id !== session.access_code_id || String(existing.session_id) !== String(session.id) || existing.query_hash !== queryHash || new Date(existing.expires_at).getTime() <= Date.now()) throw new Error("מזהה החיפוש אינו שייך ל־Session או לפרטי החיפוש.");
+      await client.query("COMMIT"); return { counted: false, remaining: null, maxSearches: null, expiresAt: existing.expires_at, ticket: createSearchTicket({ searchId, principalId: session.access_code_id, sessionId: session.id, queryHash, expiresAt: new Date(existing.expires_at).toISOString() }) };
+    }
+    const code = (await client.query("SELECT max_searches, search_count, expires_at FROM access_codes WHERE id = $1 AND status = 'active' AND deleted_at IS NULL FOR UPDATE", [session.access_code_id])).rows[0];
+    if (!code) throw new Error("קוד הגישה אינו פעיל.");
+    if (code.expires_at && new Date(code.expires_at).getTime() <= Date.now()) throw new Error("קוד הגישה פג תוקף.");
+    await client.query("INSERT INTO search_consumptions(search_id, access_code_id, session_id, query_hash) VALUES($1,$2,$3,$4)", [searchId, session.access_code_id, session.id, queryHash]);
+    if (code.max_searches != null) {
+      const updated = await client.query("UPDATE access_codes SET search_count = search_count + 1, updated_at = now() WHERE id = $1 AND search_count < max_searches RETURNING search_count", [session.access_code_id]);
+      if (!updated.rowCount) throw new Error("מכסת החיפושים הסתיימה.");
+    }
+    await client.query("COMMIT");
+    const count = Number(code.search_count) + (code.max_searches != null ? 1 : 0);
+    return { counted: true, remaining: code.max_searches == null ? null : Math.max(0, Number(code.max_searches) - count), maxSearches: code.max_searches == null ? null : Number(code.max_searches), expiresAt: code.expires_at ? new Date(code.expires_at).toISOString() : null, ticket: createSearchTicket({ searchId, principalId: session.access_code_id, sessionId: session.id, queryHash, expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString() }) };
+  } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
 }
 
 export async function getAccessSession(pool: Pool, req: Request): Promise<SessionRecord | null> {
@@ -144,5 +187,5 @@ export async function revealAccessCode(pool: Pool, id: string) { const result = 
 export async function revokeAccessCode(pool: Pool, id: string, disconnect: boolean) { await pool.query("UPDATE access_codes SET status = 'revoked', revoked_at = now(), updated_at = now() WHERE id = $1 AND deleted_at IS NULL", [id]); if (disconnect) await pool.query("UPDATE access_sessions SET revoked_at = now() WHERE access_code_id = $1 AND revoked_at IS NULL", [id]); }
 export async function deleteAccessCode(pool: Pool, id: string) { await pool.query("UPDATE access_codes SET status = 'deleted', deleted_at = now(), updated_at = now() WHERE id = $1", [id]); }
 export async function accessStats(pool: Pool) { const result = await pool.query("SELECT count(*) FILTER (WHERE status='active' AND deleted_at IS NULL)::int AS active_codes, count(*) FILTER (WHERE status='revoked')::int AS revoked_codes, count(*) FILTER (WHERE status='deleted')::int AS deleted_codes FROM access_codes"); const sessions = await pool.query("SELECT count(*)::int AS active_sessions FROM access_sessions WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"); const events = await pool.query("SELECT count(*) FILTER (WHERE event_type='login_success')::int AS total_logins, count(*) FILTER (WHERE event_type='login_success' AND created_at >= current_date)::int AS today_logins, count(*) FILTER (WHERE event_type='login_failed')::int AS failed_logins FROM login_events"); return { ...result.rows[0], ...sessions.rows[0], ...events.rows[0] }; }
-export async function resetAccessStats(pool: Pool) { await pool.query("TRUNCATE TABLE login_events RESTART IDENTITY"); return { success: true }; }
+export async function resetAccessStats(pool: Pool) { await pool.query("UPDATE login_events SET metadata = metadata || jsonb_build_object('hidden_from_stats', true) WHERE COALESCE(metadata->>'hidden_from_stats', 'false') <> 'true'"); return { success: true }; }
 export { ACCESS_COOKIE, ADMIN_COOKIE };

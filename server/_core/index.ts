@@ -14,7 +14,7 @@ import { isPCloudConfigured, uploadFileToPCloud } from "../pcloud";
 import { enqueueImport, importJobStatus } from "../../workers/queues";
 import { requireUploadAccessCode } from "../upload-access";
 import { searchPublicPhone } from "../web-phone-search";
-import { accessStats, bootstrapAdmin, createAccessCode, decryptSecret, getAccessSession, hashSecret, loginAdmin, loginWithAccessCode, logoutAccess, logoutAdmin, listAccessCodes, migrateAccessControl, requireAccess, requireAdmin, revokeAccessCode, deleteAccessCode, revealAccessCode, resetAccessStats } from "../access-auth";
+import { accessStats, bootstrapAdmin, createAccessCode, decryptSecret, getAccessSession, hashSecret, loginAdmin, loginWithAccessCode, logoutAccess, logoutAdmin, listAccessCodes, migrateAccessControl, requireAccess, requireAdmin, revokeAccessCode, deleteAccessCode, revealAccessCode, resetAccessStats, consumeAccessSearch, hashSearchDetails, verifySearchTicket } from "../access-auth";
 import { activateAccessCode, consumeSearch, getUserAccess, loginUser, logoutUser, registerUser, createManagedUser, listUsers, setUserStatus, deleteUser, revokeUserSessions, resetUserPassword, revealUserPassword } from "../user-auth";
 import { requireUser, requireUserSearch } from "../linked-account-auth";
 import { getSiteSettings, updateSiteSettings, type AccessMode } from "../site-settings";
@@ -63,13 +63,13 @@ async function startServer() {
   app.get("/api/public-config", async (req, res) => {
     setWebCors(req, res);
     res.setHeader("Cache-Control", "no-store");
-    const settings = settingsPool ? await getSiteSettings(settingsPool) : { accessMode: "public" as const, turnstileEnabled: false, registrationEnabled: false };
-    res.json({ turnstileSiteKey: process.env.VITE_TURNSTILE_SITE_KEY ?? "", ...settings });
+    const settings = settingsPool ? await getSiteSettings(settingsPool) : { accessMode: "public" as const, registrationEnabled: false };
+    res.json(settings);
   });
   const accessPool = process.env.POSTGRES_URL || process.env.DATABASE_URL ? (await import("../postgres")).PostgresRepository : null;
   const persisted = accessPool ? new accessPool() : null;
   settingsPool = persisted?.pool ?? null;
-  if (persisted) { await persisted.migrate(); await migrateAccessControl(persisted.pool); const fs = await import("node:fs/promises"); for (const migration of ["003_user_accounts.sql", "004_site_settings.sql"]) { await persisted.pool.query(await fs.readFile(new URL(`../migrations/${migration}`, import.meta.url), "utf8")); } }
+  if (persisted) { await persisted.migrate(); await migrateAccessControl(persisted.pool); const fs = await import("node:fs/promises"); for (const migration of ["003_user_accounts.sql", "004_site_settings.sql", "005_search_consumptions.sql"]) { await persisted.pool.query(await fs.readFile(new URL(`../migrations/${migration}`, import.meta.url), "utf8")); } }
   app.use("/api", rateLimit({ windowMs: 60_000, max: 120, skip: (req) => req.path.startsWith("/uploads/") }));
   if (persisted) {
     const pool = persisted.pool;
@@ -79,20 +79,21 @@ async function startServer() {
       if (req.method === "OPTIONS") { res.status(204).end(); return; }
       next();
     });
-    app.post("/api/account/register", async (req, res) => { try { const settings = await siteSettings(); if (!settings.registrationEnabled) throw new Error("הרשמה עצמאית אינה זמינה. בקש מהמנהל ליצור לך משתמש."); res.status(201).json(await registerUser(pool, req, res, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? ""), captchaToken: req.body?.captchaToken, turnstileEnabled: settings.turnstileEnabled })); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "ההרשמה נכשלה." }); } });
-    app.post("/api/account/login", async (req, res) => { try { const settings = await siteSettings(); res.json(await loginUser(pool, req, res, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? ""), captchaToken: req.body?.captchaToken, turnstileEnabled: settings.turnstileEnabled })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "ההתחברות נכשלה." }); } });
+    app.post("/api/account/register", async (req, res) => { try { const settings = await siteSettings(); if (!settings.registrationEnabled) throw new Error("הרשמה עצמאית אינה זמינה. בקש מהמנהל ליצור לך משתמש."); res.status(201).json(await registerUser(pool, req, res, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "ההרשמה נכשלה." }); } });
+    app.post("/api/account/login", async (req, res) => { try { const settings = await siteSettings(); res.json(await loginUser(pool, req, res, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "ההתחברות נכשלה." }); } });
     app.post("/api/account/logout", async (req, res) => { await logoutUser(pool, req, res); res.json({ success: true }); });
     app.get("/api/account/me", async (req, res) => { const state = await getUserAccess(pool, req); res.json({ authenticated: Boolean(state.session), user: state.session ? { id: state.session.user_id, username: state.session.username, isAdmin: await isLinkedAdmin(pool, state.session.user_id) } : null, access: state.access ? { label: state.access.label, expiresAt: state.access.expires_at, maxSearches: state.access.max_searches == null ? null : Number(state.access.max_searches), searchCount: Number(state.access.search_count ?? 0) } : null }); });
     app.post("/api/account/access-code", async (req, res) => { try { res.json(await activateAccessCode(pool, req, res, { code: String(req.body?.code ?? "") })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "הפעלת הקוד נכשלה." }); } });
     app.post("/api/account/consume-search", async (req, res) => { try { res.json(await consumeSearch(pool, req)); } catch (error) { res.status(403).json({ error: error instanceof Error ? error.message : "אין הרשאת חיפוש." }); } });
-    app.post("/api/access/login", async (req, res) => { try { const settings = await siteSettings(); if (settings.turnstileEnabled) res.json(await loginWithAccessCode(pool, req, res, { password: String(req.body?.password ?? ""), captchaToken: req.body?.captchaToken, turnstileEnabled: settings.turnstileEnabled })); else res.json(await loginWithAccessCode(pool, req, res, { password: String(req.body?.password ?? ""), captchaToken: undefined })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "הכניסה נכשלה." }); } });
+    app.post("/api/access/login", async (req, res) => { try { res.json(await loginWithAccessCode(pool, req, res, { password: String(req.body?.password ?? "") })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "הכניסה נכשלה." }); } });
     app.post("/api/access/logout", async (req, res) => { await logoutAccess(pool, req, res); res.json({ success: true }); });
+    app.post("/api/access/consume-search", async (req, res) => { try { res.json(await consumeAccessSearch(pool, req)); } catch (error) { res.status(403).json({ error: error instanceof Error ? error.message : "אין הרשאת חיפוש." }); } });
     app.get("/api/access/me", async (req, res) => { const session = await getAccessSession(pool, req); res.json({ authenticated: Boolean(session), expiresAt: session?.expires_at?.toISOString() ?? null }); });
     app.post("/api/admin/bootstrap", async (req, res) => { try { res.status(201).json(await bootstrapAdmin(pool, { bootstrapSecret: String(req.headers["x-admin-bootstrap-secret"] ?? req.body?.bootstrapSecret ?? ""), email: String(req.body?.email ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "יצירת מנהל נכשלה." }); } });
     app.post("/api/admin/login", async (req, res) => { try { res.json(await loginAdmin(pool, req, res, { email: String(req.body?.email ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(401).json({ error: error instanceof Error ? error.message : "התחברות מנהל נכשלה." }); } });
     app.post("/api/admin/logout", async (req, res) => { await logoutAdmin(pool, req, res); res.json({ success: true }); });
     app.get("/api/admin/site-settings", requireAdmin(pool), async (_req, res) => { res.json(await siteSettings()); });
-    app.put("/api/admin/site-settings", requireAdmin(pool), async (req, res) => { try { const settings = await updateSiteSettings(pool, { accessMode: req.body?.accessMode as AccessMode, turnstileEnabled: Boolean(req.body?.turnstileEnabled), registrationEnabled: Boolean(req.body?.registrationEnabled) }); res.json(settings); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "שמירת הגדרות האתר נכשלה." }); } });
+    app.put("/api/admin/site-settings", requireAdmin(pool), async (req, res) => { try { const settings = await updateSiteSettings(pool, { accessMode: req.body?.accessMode as AccessMode, registrationEnabled: Boolean(req.body?.registrationEnabled) }); res.json(settings); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "שמירת הגדרות האתר נכשלה." }); } });
     app.post("/api/admin/assistant", requireAdmin(pool), async (req, res) => { try { const message = String(req.body?.message ?? "").trim(); if (!message || message.length > 8000) return res.status(400).json({ error: "יש להזין הודעה באורך תקין." }); const history = Array.isArray(req.body?.history) ? req.body.history.filter((item: any) => (item?.role === "user" || item?.role === "assistant") && typeof item?.content === "string").slice(-12) as AssistantMessage[] : []; res.json(await askAdminAssistant(message, history)); } catch (error) { res.status(503).json({ error: error instanceof Error ? error.message : "העוזר אינו זמין כרגע." }); } });
     app.post("/api/admin/users", requireAdmin(pool), async (req, res) => { try { res.status(201).json(await createManagedUser(pool, { username: String(req.body?.username ?? ""), password: String(req.body?.password ?? "") })); } catch (error) { res.status(400).json({ error: error instanceof Error ? error.message : "יצירת המשתמש נכשלה." }); } });
     app.get("/api/admin/stats", requireAdmin(pool), async (_req, res) => { res.json(await accessStats(pool)); });
@@ -109,6 +110,17 @@ async function startServer() {
     app.post("/api/admin/access-codes/:id/revoke", requireAdmin(pool), async (req, res) => { await revokeAccessCode(pool, req.params.id, Boolean(req.body?.disconnect)); res.json({ success: true }); });
     app.delete("/api/admin/access-codes/:id", requireAdmin(pool), async (req, res) => { await deleteAccessCode(pool, req.params.id); res.status(204).end(); });
     app.get("/api/protected-range", requireSearchAuthorization, async (req, res) => {
+      const mode = (await siteSettings()).accessMode;
+      if (mode !== "public") {
+        const ticket = verifySearchTicket(String(req.headers["x-maagarim-search-ticket"] ?? ""));
+        const principal = mode === "access_code" ? (req as any).accessSession : (req as any).accountUser;
+        const principalColumn = mode === "access_code" ? "access_code_id" : "user_id";
+        const principalId = mode === "access_code" ? principal?.access_code_id : principal?.id;
+        const sessionId = mode === "access_code" ? principal?.id : principal?.session_id;
+        if (!ticket || !principalId || !sessionId || ticket.principalId !== principalId || ticket.sessionId !== sessionId || new Date(ticket.expiresAt).getTime() <= Date.now()) { res.status(403).json({ error: "נדרש חיפוש מאושר." }); return; }
+        const approved = await pool.query(`SELECT 1 FROM search_consumptions WHERE search_id = $1 AND ${principalColumn} = $2 AND session_id = $3 AND query_hash = $4 AND expires_at > now() LIMIT 1`, [ticket.searchId, principalId, sessionId, ticket.queryHash]);
+        if (!approved.rowCount) { res.status(403).json({ error: "החיפוש אינו מאושר עבור ה־Session הנוכחי." }); return; }
+      }
       let target: URL;
       try { target = new URL(String(req.query.url ?? "")); } catch { res.status(400).json({ error: "כתובת נתונים לא תקינה." }); return; }
       if (target.protocol !== "https:" || !["media.githubusercontent.com", "raw.githubusercontent.com"].includes(target.hostname)) { res.status(403).json({ error: "מקור נתונים לא מורשה." }); return; }

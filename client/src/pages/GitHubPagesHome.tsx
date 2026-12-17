@@ -14,6 +14,8 @@ import {
   type FamilyTreeData,
   type SearchHit,
   type TextMatchMode,
+  setSearchContext,
+  clearSearchContext,
 } from "@/lib/full-dataset-search";
 import { normalizeWebPhonePayload, type PhoneIntelligence, type WebEntityGroup, type WebSearchResult } from "@/lib/web-phone-contract";
 
@@ -149,7 +151,7 @@ export default function GitHubPagesHome() {
   const [familyError, setFamilyError] = useState("");
   const [familyDurationMs, setFamilyDurationMs] = useState<number | null>(null);
   const [desktopView, setDesktopView] = useState(false);
-  const activeSearchRef = useRef<{ description: string; search: () => Promise<SearchHit[]>; startedAt: number } | null>(null);
+  const activeSearchRef = useRef<{ description: string; search: () => Promise<SearchHit[]>; startedAt: number; searchId: string } | null>(null);
   const searchRunRef = useRef(0);
   const resumeInFlightRef = useRef(false);
 
@@ -291,10 +293,11 @@ export default function GitHubPagesHome() {
     clearTree();
   };
 
-  const executeSearch = async (description: string, search: () => Promise<SearchHit[]>, force = false) => {
+  const executeSearch = async (description: string, search: () => Promise<SearchHit[]>, force = false, existingSearchId?: string) => {
     if (isSearching && !force) return;
     const runId = ++searchRunRef.current;
-    activeSearchRef.current = { description, search, startedAt: Date.now() };
+    const searchId = existingSearchId ?? crypto.randomUUID();
+    activeSearchRef.current = { description, search, startedAt: Date.now(), searchId };
     sessionStorage.setItem("maagarim-pending-search", JSON.stringify({ description, startedAt: Date.now() }));
     setSearchError("");
     setResults([]);
@@ -306,6 +309,14 @@ export default function GitHubPagesHome() {
     const sourceLabel = SOURCE_OPTIONS.find((option) => option.id === sourceFilter)?.label ?? "הכול";
     try {
       setLastQuery(`${sourceLabel} · ${description}`);
+      if (accessMode !== "public") {
+        const endpoint = accessMode === "access_code" ? "/api/access/consume-search" : "/api/account/consume-search";
+        const quotaResponse = await fetch(`${API_BASE}${endpoint}`, { method: "POST", credentials: "include", headers: { "X-Maagarim-Search-Id": searchId, "X-Maagarim-Search-Details": description } });
+        const quotaPayload = await quotaResponse.json().catch(() => ({})) as { error?: string; ticket?: string };
+        if (!quotaResponse.ok) throw new Error(quotaPayload.error || "אין הרשאת חיפוש.");
+        if (!quotaPayload.ticket) throw new Error("שרת ההרשאות לא החזיר אישור חיפוש תקין.");
+        setSearchContext(quotaPayload.ticket);
+      }
       const nextResults = await search();
       if (runId === searchRunRef.current) setResults(nextResults);
     } catch (error) {
@@ -315,6 +326,7 @@ export default function GitHubPagesHome() {
         setSearchDurationMs(performance.now() - startedAt);
         setIsSearching(false);
         activeSearchRef.current = null;
+        clearSearchContext();
         sessionStorage.removeItem("maagarim-pending-search");
       }
     }
@@ -326,7 +338,7 @@ export default function GitHubPagesHome() {
       const pending = activeSearchRef.current;
       if (!pending || !isSearching || Date.now() - pending.startedAt < 3000) return;
       resumeInFlightRef.current = true;
-      void executeSearch(pending.description, pending.search, true).finally(() => { resumeInFlightRef.current = false; });
+      void executeSearch(pending.description, pending.search, true, pending.searchId).finally(() => { resumeInFlightRef.current = false; });
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);

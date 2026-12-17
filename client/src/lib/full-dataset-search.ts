@@ -10,6 +10,9 @@ const INDEX_ROOT = MEDIA_ROOT;
 const SEEK_ROOT = `${import.meta.env.BASE_URL}index-seek`;
 const PROTECTED_API_ROOT = import.meta.env.MODE === "test" ? null : (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
 let publicAccessModePromise: Promise<boolean> | undefined;
+let activeSearchContext: { ticket: string } | null = null;
+export function setSearchContext(ticket: string) { activeSearchContext = { ticket }; }
+export function clearSearchContext() { activeSearchContext = null; }
 
 type SourceKey = "agron2006" | "elector" | "facebook";
 
@@ -330,7 +333,7 @@ async function getByteRange(url: string, start: number, endInclusive: number, la
   if (cached) return cached;
   const pending = (async () => {
     const request = (target: string, rangeStart = start, rangeEnd = endInclusive, includeRangeHeader = true, includeCredentials = false) => fetchWithRetry(target, {
-      ...(includeRangeHeader ? { headers: { Range: `bytes=${rangeStart}-${rangeEnd}` } } : {}),
+      headers: { ...(includeRangeHeader ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}), ...(shouldProxy && activeSearchContext ? { "X-Maagarim-Search-Ticket": activeSearchContext.ticket } : {}) },
       cache: "force-cache",
       ...(includeCredentials ? { credentials: "include" as const } : {}),
     }, label);
