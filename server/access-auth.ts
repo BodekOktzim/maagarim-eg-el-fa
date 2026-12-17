@@ -57,8 +57,6 @@ export function decryptSecret(encoded: string) {
   return Buffer.concat([decipher.update(Buffer.from(dataText, "base64url")), decipher.final()]).toString("utf8");
 }
 
-export async function verifyTurnstile(_token: unknown, _ip: string) { return true; }
-
 async function logEvent(pool: Pool, eventType: string, fields: { accessCodeId?: string; accessSessionId?: string; adminId?: string; ip?: string; userAgent?: string; metadata?: unknown }) {
   await pool.query("INSERT INTO login_events(event_type, access_code_id, access_session_id, admin_id, ip, user_agent, metadata) VALUES($1,$2,$3,$4,$5,$6,$7)", [eventType, fields.accessCodeId ?? null, fields.accessSessionId ?? null, fields.adminId ?? null, fields.ip ?? null, fields.userAgent ?? null, fields.metadata ?? {}]);
 }
@@ -96,9 +94,8 @@ export async function isLinkedAdmin(pool: Pool, userId: string) {
   return Boolean(result.rows[0]);
 }
 
-export async function loginWithAccessCode(pool: Pool, req: Request, res: Response, input: { password: string; captchaToken?: string; turnstileEnabled?: boolean }) {
+export async function loginWithAccessCode(pool: Pool, req: Request, res: Response, input: { password: string }) {
   const ip = requestIp(req);
-  if (input.turnstileEnabled !== false && !(await verifyTurnstile(input.captchaToken, ip))) { await logEvent(pool, "login_failed", { ip, userAgent: userAgent(req), metadata: { reason: "captcha" } }); throw new Error("האימות האנושי נכשל."); }
   const candidates = await pool.query<AccessRecord>("SELECT id, code_hash, label, validity_kind, validity_seconds, status FROM access_codes WHERE status = 'active' AND deleted_at IS NULL");
   let matched: AccessRecord | undefined;
   for (const candidate of candidates.rows) if (await verifySecret(input.password, candidate.code_hash)) { matched = candidate; break; }

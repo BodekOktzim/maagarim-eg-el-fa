@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 import type { Pool } from "pg";
-import { encryptSecret, hashSecret, verifySecret, hashToken, requestIp, userAgent, verifyTurnstile } from "./access-auth";
+import { encryptSecret, hashSecret, verifySecret, hashToken, requestIp, userAgent } from "./access-auth";
 
 const USER_COOKIE = "__Host-maagarim_user";
 const SESSION_SECONDS = 30 * 60;
@@ -14,11 +14,10 @@ function cookie(req: Request) { return String(req.headers.cookie ?? "").split(";
 function normalizeUsername(username: string) { return username.trim().toLocaleLowerCase("en-US"); }
 function validUsername(username: string) { return username.length >= 3 && username.length <= 32 && !/[^\u0590-\u05FFa-zA-Z0-9_.-]/.test(username); }
 
-export async function createUser(pool: Pool, req: Request, input: { username: string; password: string; turnstileToken?: string }) {
+export async function createUser(pool: Pool, input: { username: string; password: string }) {
   const username = input.username.trim();
   if (!validUsername(username)) throw new Error("שם המשתמש צריך להכיל 3–32 תווים: אותיות, ספרות, נקודה, מקף או קו תחתון.");
   if (input.password.length < 8 || input.password.length > 128) throw new Error("הסיסמה חייבת להכיל 8–128 תווים.");
-  if (!(await verifyTurnstile(input.turnstileToken, requestIp(req)))) throw new Error("האימות האנושי נכשל.");
   try {
     return (await pool.query<{ id: string; username: string }>("INSERT INTO user_accounts(username, username_normalized, password_hash, password_ciphertext) VALUES($1,$2,$3,$4) RETURNING id, username", [username, normalizeUsername(username), await hashSecret(input.password), encryptSecret(input.password)])).rows[0];
   } catch (error) { if (String(error).includes("user_accounts_username_normalized_key")) throw new Error("שם המשתמש כבר קיים."); throw error; }
@@ -32,8 +31,7 @@ async function sessionUser(pool: Pool, req: Request): Promise<UserSession | null
   await pool.query("UPDATE user_sessions SET last_seen_at = now() WHERE id = $1", [user.session_id]); return user;
 }
 
-export async function loginUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string; turnstileToken?: string }) {
-  if (!(await verifyTurnstile(input.turnstileToken, requestIp(req)))) throw new Error("האימות האנושי נכשל.");
+export async function loginUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string }) {
   const result = await pool.query<User & { password_hash: string }>("SELECT id, username, status, created_at, last_login_at, password_hash FROM user_accounts WHERE username_normalized = $1 LIMIT 1", [normalizeUsername(input.username)]);
   const user = result.rows[0];
   if (!user || user.status !== "active" || !(await verifySecret(input.password, user.password_hash))) throw new Error("שם המשתמש או הסיסמה שגויים.");

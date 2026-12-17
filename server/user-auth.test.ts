@@ -10,13 +10,13 @@ function makeResponse() { const cookies: unknown[] = []; return { response: { co
 describe("user accounts", () => {
   it("rejects reserved administrator usernames", async () => {
     const pool = { query: vi.fn() } as unknown as Pool;
-    await expect(registerUser(pool, request(), makeResponse().response as unknown as Response, { username: " Admin ", password: "correct-password" })).rejects.toThrow("שמור למנהל");
+    await expect(registerUser(pool, makeResponse().response as unknown as Response, { username: " Admin ", password: "correct-password" })).rejects.toThrow("שמור למנהל");
     expect(pool.query).not.toHaveBeenCalled();
   });
 
   it("rejects a duplicate username case-insensitively", async () => {
     const pool = { query: vi.fn(async (sql: string) => sql.startsWith("SELECT id FROM user_accounts") ? { rows: [{ id: "existing" }] } : { rows: [] }) } as unknown as Pool;
-    await expect(registerUser(pool, request(), makeResponse().response as unknown as Response, { username: "UserName", password: "correct-password" })).rejects.toThrow("כבר קיים");
+    await expect(registerUser(pool, makeResponse().response as unknown as Response, { username: "UserName", password: "correct-password" })).rejects.toThrow("כבר קיים");
   });
 
   it("registers a new user without storing plaintext password", async () => {
@@ -28,7 +28,7 @@ describe("user accounts", () => {
       if (sql.startsWith("INSERT INTO user_accounts")) { inserted.push(values ?? []); return { rows: [{ id: "user-1", username: "דוד" }] }; }
       return { rows: [] };
     }) } as unknown as Pool;
-    const result = await registerUser(pool, request(), makeResponse().response as unknown as Response, { username: " דוד ", password: "correct-password" });
+    const result = await registerUser(pool, makeResponse().response as unknown as Response, { username: " דוד ", password: "correct-password" });
     expect(result).toEqual({ id: "user-1", username: "דוד" });
     expect(String(inserted[0][2])).toMatch(/^scrypt\$/);
     expect(inserted[0][2]).not.toBe("correct-password");

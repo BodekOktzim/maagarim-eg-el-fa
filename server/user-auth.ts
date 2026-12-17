@@ -2,7 +2,7 @@ import type { Request, Response } from "express";
 import type { Pool } from "pg";
 import { randomBytes, createHash } from "node:crypto";
 import { parse as parseCookie } from "cookie";
-import { encryptSecret, decryptSecret, ensureLinkedAdmin, hashSecret, isLinkedAdmin, loginLinkedAdmin, verifySecret, verifyTurnstile } from "./access-auth";
+import { encryptSecret, decryptSecret, ensureLinkedAdmin, hashSecret, isLinkedAdmin, loginLinkedAdmin, verifySecret } from "./access-auth";
 
 export const USER_COOKIE = "__Host-maagarim_user";
 const SHORT_SESSION_SECONDS = 60 * 60 * 24;
@@ -26,12 +26,11 @@ async function logUserEvent(pool: Pool, eventType: string, userId?: string, meta
   await pool.query("INSERT INTO login_events(event_type, metadata) VALUES($1,$2)", [eventType, { ...(typeof metadata === "object" && metadata ? metadata : {}), userId: userId ?? null }]);
 }
 
-export async function registerUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string; captchaToken?: string; turnstileEnabled?: boolean }) {
+export async function registerUser(pool: Pool, res: Response, input: { username: string; password: string }) {
   const username = cleanUsername(input.username);
   validateUsername(username);
   if (RESERVED_USERNAMES.includes(username.toLowerCase())) throw new Error("שם המשתמש שמור למנהל המערכת.");
   if (input.password.length < 8 || input.password.length > 128) throw new Error("הסיסמה חייבת להכיל 8 עד 128 תווים.");
-  if (input.turnstileEnabled !== false && !(await verifyTurnstile(input.captchaToken, requestIp(req)))) throw new Error("האימות האנושי נכשל.");
   const existing = await pool.query("SELECT id FROM user_accounts WHERE lower(username) = lower($1) LIMIT 1", [username]);
   if (existing.rows[0]) throw new Error("שם המשתמש כבר קיים.");
   const admins = await pool.query<{ email: string }>("SELECT email FROM admin_accounts WHERE status = 'active'");
@@ -60,8 +59,7 @@ export async function createManagedUser(pool: Pool, input: { username: string; p
   return result.rows[0];
 }
 
-export async function loginUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string; captchaToken?: string; turnstileEnabled?: boolean }) {
-  if (input.turnstileEnabled !== false && !(await verifyTurnstile(input.captchaToken, requestIp(req)))) throw new Error("האימות האנושי נכשל.");
+export async function loginUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string }) {
   const username = cleanUsername(input.username);
   const result = await pool.query<UserRecord>("SELECT id, username, password_hash, password_ciphertext, status FROM user_accounts WHERE lower(username) = lower($1) LIMIT 1", [username]);
   const user = result.rows[0];
