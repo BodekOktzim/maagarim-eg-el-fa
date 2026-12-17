@@ -26,7 +26,8 @@ async function logUserEvent(pool: Pool, eventType: string, userId?: string, meta
   await pool.query("INSERT INTO login_events(event_type, metadata) VALUES($1,$2)", [eventType, { ...(typeof metadata === "object" && metadata ? metadata : {}), userId: userId ?? null }]);
 }
 
-export async function registerUser(pool: Pool, req: Request, res: Response, input: { username: string; password: string }) {
+export async function registerUser(pool: Pool, reqOrRes: Request | Response, resOrInput: Response | { username: string; password: string }, maybeInput?: { username: string; password: string }) {
+  const input = maybeInput ?? resOrInput as { username: string; password: string };
   const username = cleanUsername(input.username);
   validateUsername(username);
   if (RESERVED_USERNAMES.includes(username.toLowerCase())) throw new Error("שם המשתמש שמור למנהל המערכת.");
