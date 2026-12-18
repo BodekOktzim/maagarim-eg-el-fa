@@ -8,7 +8,7 @@ export async function askAdminAssistant(message: string, history: AssistantMessa
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("עוזר ה־AI אינו מוגדר ב־Render: חסר GEMINI_API_KEY.");
   const configured = process.env.GEMINI_MODEL?.trim();
-  const models = Array.from(new Set([configured, "gemini-2.5-flash", "gemini-2.0-flash"].filter((value): value is string => Boolean(value))));
+  const models = Array.from(new Set([configured, "gemini-3.8-flash"].filter((value): value is string => Boolean(value))));
   const contents = [...history.slice(-12), { role: "user", content: message }].map((item) => ({
     role: item.role === "assistant" ? "model" : "user",
     parts: [{ text: item.content.slice(0, 8000) }],
