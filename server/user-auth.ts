@@ -12,6 +12,7 @@ type UserSession = { id: string; user_id: string; username: string; user_status:
 type AccessCode = { id: string; code_hash: string; status: string; validity_kind: string; validity_seconds: string | number | null; expires_at: Date | null; max_users: number | null; max_searches: number | null; search_count: number; bound_user_id: string | null };
 
 function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
+function decodeSearchDetails(value: string) { try { return decodeURIComponent(value); } catch { return value; } }
 function requestIp(req: Request) { return String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim().slice(0, 200); }
 function userAgent(req: Request) { return String(req.headers["user-agent"] ?? "").slice(0, 1000); }
 function cookieOptions(maxAgeSeconds?: number) { return { httpOnly: true, secure: true, sameSite: "none" as const, path: "/", ...(maxAgeSeconds == null ? {} : { maxAge: maxAgeSeconds * 1000 }) }; }
@@ -132,7 +133,7 @@ export async function consumeSearch(pool: Pool, req: Request) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const details = String(req.headers["x-maagarim-search-details"] ?? "").trim();
+    const details = decodeSearchDetails(String(req.headers["x-maagarim-search-details"] ?? "").trim());
     if (!details || details.length > 1000) throw new Error("פרטי חיפוש אינם תקינים.");
     const queryHash = hashSearchDetails(details);
     const duplicate = (await client.query("SELECT user_id, session_id, query_hash, expires_at FROM search_consumptions WHERE search_id = $1 FOR UPDATE", [searchId])).rows[0];

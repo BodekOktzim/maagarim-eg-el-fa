@@ -311,7 +311,7 @@ export default function GitHubPagesHome() {
       setLastQuery(`${sourceLabel} · ${description}`);
       if (accessMode !== "public") {
         const endpoint = accessMode === "access_code" ? "/api/access/consume-search" : "/api/account/consume-search";
-        const quotaResponse = await fetch(`${API_BASE}${endpoint}`, { method: "POST", credentials: "include", headers: { "X-Maagarim-Search-Id": searchId, "X-Maagarim-Search-Details": description } });
+        const quotaResponse = await fetch(`${API_BASE}${endpoint}`, { method: "POST", credentials: "include", headers: { "X-Maagarim-Search-Id": searchId, "X-Maagarim-Search-Details": encodeURIComponent(description) } });
         const quotaPayload = await quotaResponse.json().catch(() => ({})) as { error?: string; ticket?: string };
         if (!quotaResponse.ok) throw new Error(quotaPayload.error || "אין הרשאת חיפוש.");
         if (!quotaPayload.ticket) throw new Error("שרת ההרשאות לא החזיר אישור חיפוש תקין.");

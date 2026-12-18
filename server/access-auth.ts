@@ -16,6 +16,7 @@ type AdminRecord = { id: string; email: string; password_hash: string; status: s
 
 export function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
 export function hashSearchDetails(value: string) { return hashToken(value.trim()); }
+function decodeSearchDetails(value: string) { try { return decodeURIComponent(value); } catch { return value; } }
 export function createSearchTicket(input: { searchId: string; principalId: string; sessionId: string; queryHash: string; expiresAt: string }) {
   const payload = Buffer.from(JSON.stringify(input), "utf8").toString("base64url");
   const signature = createHmac("sha256", encryptionKey()).update(payload).digest("base64url");
@@ -135,7 +136,7 @@ export async function consumeAccessSearch(pool: Pool, req: Request) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const details = String(req.headers["x-maagarim-search-details"] ?? "").trim();
+    const details = decodeSearchDetails(String(req.headers["x-maagarim-search-details"] ?? "").trim());
     if (!details || details.length > 1000) throw new Error("פרטי חיפוש אינם תקינים.");
     const queryHash = hashSearchDetails(details);
     const existing = (await client.query("SELECT access_code_id, session_id, query_hash, expires_at FROM search_consumptions WHERE search_id = $1 FOR UPDATE", [searchId])).rows[0];
