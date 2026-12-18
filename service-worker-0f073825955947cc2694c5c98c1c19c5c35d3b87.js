@@ -1,9 +1,9 @@
-/* OSINT Search release 99336374475afc91de5aa7f90fa2d37fa7d32b9d; user-approved, version-pinned offline shell. */
-const BUILD_ID = "99336374475afc91de5aa7f90fa2d37fa7d32b9d";
+/* OSINT Search release 61782379a26dfa3dfca19fe31fb31680a7def71f; user-approved, version-pinned offline shell. */
+const BUILD_ID = "61782379a26dfa3dfca19fe31fb31680a7def71f";
 const BASE_PATH = "/maagarim-eg-el-fa/";
 const CACHE_NAME = "osint-search-shell-" + BUILD_ID;
 const CACHE_PREFIX = "osint-search-shell-";
-const SHELL_RESOURCES = ["/maagarim-eg-el-fa/assets/index-05WrHzzG.css","/maagarim-eg-el-fa/assets/index-BvRCW58J.js","/maagarim-eg-el-fa/assets/xlsx-DGuHH-KN.js","/maagarim-eg-el-fa/index-seek/offline-data-manifest.json","/maagarim-eg-el-fa/index.html","/maagarim-eg-el-fa/manifest.webmanifest","/maagarim-eg-el-fa/pwa-icon-192.png","/maagarim-eg-el-fa/pwa-icon-512.png"];
+const SHELL_RESOURCES = ["/maagarim-eg-el-fa/assets/index-05WrHzzG.css","/maagarim-eg-el-fa/assets/index-Bhq4E--g.js","/maagarim-eg-el-fa/assets/xlsx-DGuHH-KN.js","/maagarim-eg-el-fa/index-seek/offline-data-manifest.json","/maagarim-eg-el-fa/index.html","/maagarim-eg-el-fa/manifest.webmanifest","/maagarim-eg-el-fa/pwa-icon-192.png","/maagarim-eg-el-fa/pwa-icon-512.png"];
 const INDEX_URL = BASE_PATH + "index.html";
 const VERSION_PATH = BASE_PATH + "pwa-version.json";
 
