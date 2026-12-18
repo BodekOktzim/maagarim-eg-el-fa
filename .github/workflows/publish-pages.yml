@@ -1,0 +1,50 @@
+name: Publish GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.4.1
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Pages artifacts
+        env:
+          VITE_API_BASE_URL: https://maagarim-web-search-api-a19p.onrender.com
+        run: bash scripts/build-github-pages.sh
+
+      - name: Commit generated Pages artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add 404.html admin/index.html assets index.html index-seek/offline-data-manifest.json client/public/index-seek/offline-data-manifest.json pwa-version.json service-worker*.js
+          if git diff --cached --quiet; then
+            echo "No generated Pages changes"
+            exit 0
+          fi
+          git commit -m "chore: publish GitHub Pages [skip ci]"
+          git push origin HEAD:main

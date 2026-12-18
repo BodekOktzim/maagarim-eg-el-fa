@@ -4,7 +4,7 @@ UPDATE access_codes
 SET validity_start_at = COALESCE(validity_start_at, created_at),
     expires_at = CASE
       WHEN expires_at IS NULL AND validity_kind = 'fixed' AND validity_seconds IS NOT NULL
-        THEN created_at + make_interval(secs => validity_seconds::double precision)
+        THEN created_at + (validity_seconds * INTERVAL '1 second')
       ELSE expires_at
     END
 WHERE validity_kind = 'fixed';
