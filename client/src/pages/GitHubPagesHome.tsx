@@ -19,7 +19,7 @@ import {
 } from "@/lib/full-dataset-search";
 import { normalizeWebPhonePayload, type PhoneIntelligence, type WebEntityGroup, type WebSearchResult } from "@/lib/web-phone-contract";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "https://maagarim-web-search-api-k902.onrender.com").replace(/\/$/, "");
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "https://maagarim-web-search-api-a19p.onrender.com").replace(/\/$/, "");
 const normalizeId = (value: string) => value.replace(/\D/g, "");
 const SOURCE_OPTIONS: { id: SourceFilter; label: string }[] = [
   { id: "all", label: "הכול" },
@@ -496,6 +496,7 @@ export default function GitHubPagesHome() {
 
   const quotaSecondsLeft = quota.expiresAt ? Math.max(0, Math.ceil((Date.parse(quota.expiresAt) - quotaNow) / 1000)) : null;
   const quotaClock = quotaSecondsLeft == null ? "ללא תאריך סיום" : `${Math.floor(quotaSecondsLeft / 86400)} ימים ${String(Math.floor((quotaSecondsLeft % 86400) / 3600)).padStart(2, "0")}:${String(Math.floor((quotaSecondsLeft % 3600) / 60)).padStart(2, "0")}:${String(quotaSecondsLeft % 60).padStart(2, "0")}`;
+  const quotaDateLabel = quota.expiresAt ? new Date(quota.expiresAt).toLocaleString("he-IL", { dateStyle: "medium", timeStyle: "short" }) : "ללא הגבלת זמן";
   if (!unlocked) return <div dir="rtl" className="flex min-h-screen items-center justify-center bg-[#100b17] px-4 py-10 text-slate-100"><main className="w-full max-w-xl rounded-[28px] border border-fuchsia-200/15 bg-[#20102b] p-6 shadow-[0_24px_80px_rgba(46,24,61,0.35)] sm:p-9"><h1 className="text-2xl font-bold">נדרשת הרשאת גישה</h1><p className="mt-3 text-sm leading-6 text-white/70">הזן את קוד הגישה שקיבלת כדי להמשיך לחיפוש.</p><form onSubmit={activateCode} className="mt-6 space-y-3"><input autoFocus value={accessCode} onChange={(event) => setAccessCode(event.target.value)} placeholder="קוד גישה" className="h-14 w-full rounded-xl bg-white px-4 text-slate-900"/>{accountError && <p role="alert" className="text-sm text-rose-200">{accountError}</p>}<button className="h-12 w-full rounded-xl bg-[#f2a9d2] font-semibold text-[#30123e]">הפעל קוד</button></form><button type="button" onClick={lock} className="mt-3 w-full rounded-xl border border-white/15 px-4 py-3 text-sm text-white/75">יציאה</button></main></div>;
 
   return <div dir="rtl" className={`min-h-screen bg-[#100b17] text-slate-100 ${desktopView ? "force-desktop-view" : ""}`}>
@@ -509,7 +510,7 @@ export default function GitHubPagesHome() {
     <main className="mx-auto max-w-[1500px] space-y-6 px-4 py-6 sm:px-7 sm:py-9">
       <section className="search-hero overflow-hidden rounded-[28px] border border-fuchsia-200/10 bg-[#20102b] px-5 py-6 shadow-[0_24px_80px_rgba(46,24,61,0.3)] sm:px-9 sm:py-9">
         <div className="flex flex-wrap items-start justify-between gap-5"><div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-fuchsia-200/70">חיפוש בשלושת מקורות הנתונים</p><h1 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">חיפוש אדם</h1></div><div className="hidden rounded-2xl border border-fuchsia-100/10 bg-black/10 px-4 py-3 text-xs text-white/45 sm:block"><UsersRound size={15} className="ml-2 inline text-fuchsia-200"/>19.6 מיליון רשומות במקורות</div></div>
-        <div className={`mt-4 grid gap-3 rounded-2xl border p-4 sm:grid-cols-2 ${quota.remaining !== null && quota.remaining === 0 ? "border-rose-300/30 bg-rose-300/10" : "border-emerald-200/20 bg-emerald-200/[0.06]"}`}><div><p className="text-xs text-white/55">יתרת חיפושים</p><p className="mt-1 text-xl font-bold">{quota.remaining === null ? "ללא הגבלה" : `${quota.remaining} מתוך ${quota.maxSearches}`}</p></div><div className="sm:text-left"><p className="text-xs text-white/55">זמן שנותר להרשאה</p><p className="mt-1 font-mono text-sm font-semibold">{quotaClock}</p></div></div>
+        <div className={`mt-4 grid gap-3 rounded-2xl border p-4 sm:grid-cols-2 ${quota.remaining !== null && quota.remaining === 0 ? "border-rose-300/30 bg-rose-300/10" : "border-emerald-200/20 bg-emerald-200/[0.06]"}`}><div><p className="text-xs text-white/55">יתרת חיפושים</p><p className="mt-1 text-xl font-bold">{quota.remaining === null ? "ללא הגבלה" : `${quota.remaining} מתוך ${quota.maxSearches}`}</p></div><div className="sm:text-left"><p className="text-xs text-white/55">זמן שנותר להרשאה</p><p className="mt-1 text-sm font-semibold">{quotaDateLabel}</p><p className="mt-1 font-mono text-sm font-semibold">נותרו: {quotaClock}</p></div></div>
 
         <div className="mt-5 space-y-4" aria-label="חיפוש לפי מקור">
           <div className="rounded-2xl border border-white/10 bg-black/10 p-3" aria-label="בחירת מקור החיפוש">
