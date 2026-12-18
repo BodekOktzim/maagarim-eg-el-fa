@@ -9,7 +9,7 @@ const SHORT_SESSION_SECONDS = 60 * 60 * 24;
 
 type UserRecord = { id: string; username: string; password_hash: string; password_ciphertext: string | null; status: "active" | "blocked" | "deleted" };
 type UserSession = { id: string; user_id: string; username: string; user_status: UserRecord["status"]; expires_at: Date | null; remember_me: boolean };
-type AccessCode = { id: string; code_hash: string; status: string; validity_kind: string; validity_seconds: string | number | null; expires_at: Date | null; max_users: number | null; max_searches: number | null; search_count: number };
+type AccessCode = { id: string; code_hash: string; status: string; validity_kind: string; validity_seconds: string | number | null; expires_at: Date | null; max_users: number | null; max_searches: number | null; search_count: number; bound_user_id: string | null };
 
 function hashToken(token: string) { return createHash("sha256").update(token).digest("hex"); }
 function requestIp(req: Request) { return String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim().slice(0, 200); }
@@ -102,10 +102,11 @@ export async function logoutUser(pool: Pool, req: Request, res: Response) {
 export async function activateAccessCode(pool: Pool, req: Request, res: Response, input: { code: string }) {
   const session = await getUserSession(pool, req);
   if (!session) throw new Error("נדרשת התחברות לחשבון.");
-  const candidates = await pool.query<AccessCode>("SELECT id, code_hash, status, validity_kind, validity_seconds, expires_at, max_users, max_searches, search_count FROM access_codes WHERE status = 'active' AND deleted_at IS NULL");
+  const candidates = await pool.query<AccessCode>("SELECT id, code_hash, status, validity_kind, validity_seconds, expires_at, max_users, max_searches, search_count, bound_user_id FROM access_codes WHERE status = 'active' AND deleted_at IS NULL");
   let matched: AccessCode | undefined;
   for (const candidate of candidates.rows) if (await verifySecret(input.code.trim(), candidate.code_hash)) { matched = candidate; break; }
   if (!matched) throw new Error("קוד הגישה שגוי.");
+  if (matched.bound_user_id && matched.bound_user_id !== session.user_id) throw new Error("הקוד הזה מקושר למשתמש אחר.");
   if (matched.expires_at && matched.expires_at.getTime() <= Date.now()) throw new Error("קוד הגישה פג תוקף.");
   const existing = await pool.query<{ user_id: string }>("SELECT user_id FROM access_code_user_grants WHERE access_code_id = $1 AND (expires_at IS NULL OR expires_at > now())", [matched.id]);
   if (!existing.rows.some((row) => row.user_id === session.user_id) && matched.max_users != null && existing.rows.length >= matched.max_users) throw new Error("הקוד כבר בשימוש על ידי מספר המשתמשים המרבי.");
