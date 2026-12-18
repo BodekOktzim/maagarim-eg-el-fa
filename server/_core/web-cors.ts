@@ -20,7 +20,7 @@ export function setWebCors(req: express.Request, res: express.Response) {
   if (!origin) return false;
   res.setHeader("Access-Control-Allow-Origin", origin);
   res.setHeader("Access-Control-Allow-Credentials", "true");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Range, X-Admin-Bootstrap-Secret");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Range, X-Admin-Bootstrap-Secret, X-Maagarim-Search-Id, X-Maagarim-Search-Details, X-Maagarim-Search-Ticket");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.setHeader("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length, Content-Type");
   res.setHeader("Vary", "Origin");
