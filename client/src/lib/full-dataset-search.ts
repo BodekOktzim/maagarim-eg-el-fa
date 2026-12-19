@@ -337,8 +337,13 @@ async function getByteRange(url: string, start: number, endInclusive: number, la
       cache: "force-cache",
       ...(includeCredentials ? { credentials: "include" as const } : {}),
     }, label);
+    // In protected mode, proxy every GitHub-hosted media range. The full ID
+    // indexes are protected data too, and direct browser requests to
+    // media.githubusercontent.com can fail on CORS/range handling even when
+    // dataset-row requests work. Public mode keeps the faster direct path.
+    const isMediaRange = url.startsWith(`${MEDIA_ROOT}/`);
     const isDatasetRow = url.startsWith(`${MEDIA_ROOT}/datasets/`);
-    const shouldProxy = Boolean(PROTECTED_API_ROOT) && isDatasetRow && !(await isPublicSearchMode());
+    const shouldProxy = Boolean(PROTECTED_API_ROOT) && isMediaRange && !(await isPublicSearchMode());
     const proxyUrl = shouldProxy ? `${PROTECTED_API_ROOT}/api/protected-range?url=${encodeURIComponent(url)}&start=${start}&end=${endInclusive}` : url;
     let response = await request(proxyUrl, start, endInclusive, !shouldProxy, shouldProxy);
     if (response.status === 416) {
