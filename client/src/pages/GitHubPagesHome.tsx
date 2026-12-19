@@ -260,6 +260,7 @@ export default function GitHubPagesHome() {
 
   const lock = () => {
     void fetch(`${API_BASE}${accessMode === "access_code" ? "/api/access/logout" : "/api/account/logout"}`, { method: "POST", credentials: "include" }).catch(() => undefined);
+    clearSearchContext();
     setAccountAuthenticated(false);
     setSessionStartedAt(null);
     setSessionExpiresAt(null);
@@ -300,6 +301,7 @@ export default function GitHubPagesHome() {
     if (isSearching && !force) return;
     const runId = ++searchRunRef.current;
     const searchId = existingSearchId ?? crypto.randomUUID();
+    clearSearchContext();
     activeSearchRef.current = { description, search, startedAt: Date.now(), searchId };
     sessionStorage.setItem("maagarim-pending-search", JSON.stringify({ description, startedAt: Date.now() }));
     setSearchError("");
@@ -329,7 +331,6 @@ export default function GitHubPagesHome() {
         setSearchDurationMs(performance.now() - startedAt);
         setIsSearching(false);
         activeSearchRef.current = null;
-        clearSearchContext();
         sessionStorage.removeItem("maagarim-pending-search");
       }
     }
