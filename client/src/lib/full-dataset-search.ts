@@ -332,9 +332,9 @@ async function getByteRange(url: string, start: number, endInclusive: number, la
   const cached = byteRangeCache.get(cacheKey);
   if (cached) return cached;
   const pending = (async () => {
-    const request = (target: string, rangeStart = start, rangeEnd = endInclusive, includeRangeHeader = true, includeCredentials = false) => fetchWithRetry(target, {
-      headers: { ...(includeRangeHeader ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}), ...(shouldProxy && activeSearchContext ? { "X-Maagarim-Search-Ticket": activeSearchContext.ticket } : {}) },
-      cache: "force-cache",
+	    const request = (target: string, rangeStart = start, rangeEnd = endInclusive, includeRangeHeader = true, includeCredentials = false) => fetchWithRetry(target, {
+	      headers: { ...(includeRangeHeader ? { Range: `bytes=${rangeStart}-${rangeEnd}` } : {}), ...(shouldProxy && activeSearchContext ? { "X-Maagarim-Search-Ticket": activeSearchContext.ticket } : {}) },
+	      cache: includeCredentials ? "no-store" : "force-cache",
       ...(includeCredentials ? { credentials: "include" as const } : {}),
     }, label);
     // In protected mode, proxy every GitHub-hosted media range. The full ID
