@@ -70,7 +70,10 @@ async function startServer() {
   const persisted = accessPool ? new accessPool() : null;
   settingsPool = persisted?.pool ?? null;
   if (persisted) { await persisted.migrate(); await migrateAccessControl(persisted.pool); const fs = await import("node:fs/promises"); for (const migration of ["003_user_accounts.sql", "004_site_settings.sql", "005_cleanup_obsolete_site_setting.sql", "005_search_consumptions.sql", "006_shared_code_quota_and_binding.sql", "007_admin_roles_and_legacy_compat.sql"]) { await persisted.pool.query(await fs.readFile(new URL(`../migrations/${migration}`, import.meta.url), "utf8")); } }
-  app.use("/api", rateLimit({ windowMs: 60_000, max: 120, skip: (req) => req.path.startsWith("/uploads/") }));
+	  // Search ranges are already protected by the session and signed search
+	  // ticket below. They can legitimately arrive in large parallel batches,
+	  // so do not let the general API limiter turn them into browser CORS errors.
+	  app.use("/api", rateLimit({ windowMs: 60_000, max: 120, skip: (req) => req.method === "OPTIONS" || req.path === "/protected-range" || req.path.startsWith("/uploads/") }));
   if (persisted) {
     const pool = persisted.pool;
     const siteSettings = () => getSiteSettings(pool);
