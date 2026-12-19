@@ -676,7 +676,9 @@ async function fetchSourceRows(source: IndexSource, records: RowPointer[], targe
   }
   if (batch.length) batches.push(batch);
 
-  await mapLimit(batches, 4, async (group) => {
+	  // Each batch is capped at 4 MiB; more parallel batches reduce latency for
+	  // broad but already-indexed searches without changing which rows qualify.
+	  await mapLimit(batches, 12, async (group) => {
     const start = group[0].offset;
     const end = Math.max(...group.map((record) => record.offset + record.length)) - 1;
     const buffer = await getByteRange(`${MEDIA_ROOT}/datasets/${encodeURIComponent(source.file)}`, start, end, source.file);
