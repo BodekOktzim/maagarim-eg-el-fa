@@ -918,12 +918,16 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
     return fieldCandidates.slice(0, field === "age" ? 120 : 1);
   });
 
-  if (matchMode === "exact") {
-    const clauses: { items: typeof selectedCandidates; count: number }[] = [];
-    for (const field of ["firstName", "lastName", "city", "address"] as const) {
-      const rarest = selectedCandidates.filter((candidate) => candidate.field === field).sort((left, right) => left.count - right.count)[0];
-      if (rarest) clauses.push({ items: [rarest], count: rarest.count });
-    }
+	  if (matchMode === "exact") {
+	    // Use the rarest identifying field as the candidate source. The final
+	    // row-level matcher still checks every requested field, so loading every
+	    // name posting group only adds latency without changing correctness.
+	    const textCandidate = selectedCandidates
+	      .filter((candidate) => ["firstName", "lastName", "city", "address"].includes(candidate.field))
+	      .sort((left, right) => left.count - right.count)[0];
+	    const clauses: { items: typeof selectedCandidates; count: number }[] = textCandidate
+	      ? [{ items: [textCandidate], count: textCandidate.count }]
+	      : [];
     const locationCandidates = selectedCandidates.filter((candidate) => candidate.field === "location");
     if (locationCandidates.length) {
       const byIndex = new Map<string, typeof locationCandidates>();
