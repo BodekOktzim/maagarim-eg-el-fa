@@ -56,7 +56,13 @@ export async function createManagedUser(pool: Pool, input: { username: string; p
   const existing = await pool.query("SELECT id FROM user_accounts WHERE lower(username) = lower($1) LIMIT 1", [username]);
   if (existing.rows[0]) throw new Error("שם המשתמש כבר קיים.");
   const normalized = username.toLowerCase();
-  const result = await pool.query<{ id: string; username: string }>("INSERT INTO user_accounts(username, username_normalized, password_hash, password_ciphertext) VALUES($1,$2,$3,$4) RETURNING id, username", [username, normalized, await hashSecret(input.password), encryptSecret(input.password)]);
+  let result: { rows: Array<{ id: string; username: string }> };
+  try {
+    result = await pool.query<{ id: string; username: string }>("INSERT INTO user_accounts(username, username_normalized, password_hash, password_ciphertext) VALUES($1,$2,$3,$4) RETURNING id, username", [username, normalized, await hashSecret(input.password), encryptSecret(input.password)]);
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "23505") throw new Error("שם המשתמש כבר קיים.");
+    throw error;
+  }
   await logUserEvent(pool, "user_created_by_admin", result.rows[0].id);
   return result.rows[0];
 }
@@ -155,7 +161,7 @@ export async function consumeSearch(pool: Pool, req: Request) {
   } catch (error) { await client.query("ROLLBACK"); throw error; } finally { client.release(); }
 }
 
-export async function listUsers(pool: Pool) { return (await pool.query("SELECT u.id, u.username, u.status, u.created_at, u.last_login_at, u.search_count, count(DISTINCT s.id) FILTER (WHERE s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now()))::int AS active_sessions, count(DISTINCT g.access_code_id)::int AS access_codes FROM user_accounts u LEFT JOIN user_sessions s ON s.user_id = u.id LEFT JOIN access_code_user_grants g ON g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > now()) WHERE u.status <> 'deleted' GROUP BY u.id ORDER BY u.created_at DESC")).rows; }
+export async function listUsers(pool: Pool) { return (await pool.query("SELECT u.id, u.username, u.status, u.created_at, u.last_login_at, u.search_count, (aa.id IS NOT NULL AND aa.status = 'active') AS is_admin, count(DISTINCT s.id) FILTER (WHERE s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now()))::int AS active_sessions, count(DISTINCT g.access_code_id)::int AS access_codes FROM user_accounts u LEFT JOIN user_sessions s ON s.user_id = u.id LEFT JOIN access_code_user_grants g ON g.user_id = u.id AND (g.expires_at IS NULL OR g.expires_at > now()) LEFT JOIN admin_accounts aa ON aa.user_id = u.id WHERE u.status <> 'deleted' GROUP BY u.id, aa.id ORDER BY u.created_at DESC")).rows; }
 export async function setUserStatus(pool: Pool, id: string, status: "active" | "blocked" | "deleted") { await pool.query("UPDATE user_accounts SET status = $1, updated_at = now() WHERE id = $2", [status, id]); if (status !== "active") await pool.query("UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [id]); }
 export async function deleteUser(pool: Pool, id: string) { await setUserStatus(pool, id, "deleted"); }
 export async function revokeUserSessions(pool: Pool, id: string) { await pool.query("UPDATE user_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL", [id]); }

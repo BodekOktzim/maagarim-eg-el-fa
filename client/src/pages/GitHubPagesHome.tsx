@@ -170,19 +170,22 @@ export default function GitHubPagesHome() {
 
 
   useEffect(() => {
-    if (accessMode !== "account") return;
-    void fetch(`${API_BASE}/api/account/me`, { credentials: "include" }).then(async (response) => {
+    if (accessMode === "public") return;
+    const endpoint = accessMode === "account" ? "/api/account/me" : "/api/access/me";
+    void fetch(`${API_BASE}${endpoint}`, { credentials: "include" }).then(async (response) => {
       if (!response.ok) return;
-      const payload = await response.json() as { authenticated?: boolean; user?: { username: string; isAdmin?: boolean }; session?: { expiresAt?: string | null }; access?: { maxSearches?: number | null; searchCount?: number; max_searches?: number | null; search_count?: number; expires_at?: string | null; expiresAt?: string | null } | null };
+      const payload = await response.json() as { authenticated?: boolean; user?: { username: string; isAdmin?: boolean }; session?: { expiresAt?: string | null }; access?: { maxSearches?: number | null; searchCount?: number; max_searches?: number | null; search_count?: number; expires_at?: string | null; expiresAt?: string | null } | null; maxSearches?: number | null; searchCount?: number; remaining?: number | null; codeExpiresAt?: string | null; expiresAt?: string | null };
       if (payload.authenticated) {
         if (payload.user) setAccountUser(payload.user);
         setAccountAuthenticated(true);
-        if (!payload.access) return;
-        const maxSearches = payload.access.maxSearches ?? payload.access.max_searches ?? null;
-        const searchCount = payload.access.searchCount ?? payload.access.search_count ?? 0;
-        setQuota({ remaining: maxSearches == null ? null : Math.max(0, Number(maxSearches) - Number(searchCount)), maxSearches: maxSearches == null ? null : Number(maxSearches), expiresAt: payload.access.expiresAt ?? payload.access.expires_at ?? null });
+        const access = payload.access;
+        const maxSearches = payload.maxSearches ?? access?.maxSearches ?? access?.max_searches ?? null;
+        const searchCount = payload.searchCount ?? access?.searchCount ?? access?.search_count ?? 0;
+        setQuota({ remaining: payload.remaining ?? (maxSearches == null ? null : Math.max(0, Number(maxSearches) - Number(searchCount))), maxSearches: maxSearches == null ? null : Number(maxSearches), expiresAt: payload.codeExpiresAt ?? payload.expiresAt ?? access?.expiresAt ?? access?.expires_at ?? null });
         setSessionStartedAt(0);
-        setSessionExpiresAt(payload.session?.expiresAt ? Date.parse(payload.session.expiresAt) : null);
+        setSessionExpiresAt(payload.session?.expiresAt ? Date.parse(payload.session.expiresAt) : payload.expiresAt ? Date.parse(payload.expiresAt) : null);
+      } else if (accessMode === "account") {
+        setAccountAuthenticated(false);
       }
     }).catch(() => undefined);
   }, [accessMode]);

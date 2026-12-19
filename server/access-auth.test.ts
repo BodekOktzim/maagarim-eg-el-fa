@@ -42,11 +42,11 @@ describe("access authentication primitives", () => {
     expect(first).not.toBe(second);
   });
 
-  it("keeps an unlimited access session without an automatic expiration", async () => {
+  it("keeps an unlimited access session for two hours after the browser is closed", async () => {
     const { result, cookie, dbExpiry, now } = await loginFixture("unlimited", null);
-    expect(result.expiresAt).toBeNull();
-    expect(dbExpiry).toBeNull();
-    expect(cookie.maxAge).toBeUndefined();
+    expect(Date.parse(result.expiresAt!)).toBe(now + 2 * 60 * 60 * 1000);
+    expect(dbExpiry.getTime()).toBe(now + 2 * 60 * 60 * 1000);
+    expect(cookie.maxAge).toBe(2 * 60 * 60 * 1000);
     expect(cookie).toMatchObject({ httpOnly: true, secure: true, sameSite: "none", path: "/" });
   });
 
