@@ -944,8 +944,15 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
 
   const candidateGroups = new Map<string, RowPointer[]>();
   const hasTextCandidates = selectedCandidates.some((candidate) => candidate.field !== "age");
+  const hasNameCandidates = selectedCandidates.some((candidate) => candidate.field === "firstName" || candidate.field === "lastName");
   const postingGroups = await Promise.all(selectedCandidates
     .filter((candidate) => !(hasTextCandidates && candidate.field === "age"))
+    // In similar mode, a typo can make the location posting incomplete even
+    // when the name postings identify the correct row. Use names as the fast
+    // candidate source and let the authoritative row matcher validate city,
+    // address, and location afterward. Exact mode keeps all field postings.
+    .filter((candidate) => !(matchMode === "similar" && hasNameCandidates
+      && ["city", "address", "location"].includes(candidate.field)))
     .map(async (candidate) => ({
       field: candidate.field,
       records: (await readPostingGroup(candidate.meta, candidate.key, candidate.ranges)).records,
