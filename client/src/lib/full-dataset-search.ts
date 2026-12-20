@@ -932,7 +932,11 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
 	    const clauses: { items: typeof selectedCandidates; count: number }[] = textCandidate
 	      ? [{ items: [textCandidate], count: textCandidate.count }]
 	      : [];
-    const locationCandidates = selectedCandidates.filter((candidate) => candidate.field === "location");
+    // A rare name posting already bounds the row scan cheaply. Downloading a
+    // common-city posting as well can be vastly larger than the candidate set;
+    // the final row matcher below still verifies the city exactly.
+    const locationCandidates = selectedCandidates.filter((candidate) => candidate.field === "location")
+      .filter((candidate) => !textCandidate || textCandidate.count > 25_000);
     if (locationCandidates.length) {
       const byIndex = new Map<string, typeof locationCandidates>();
       for (const candidate of locationCandidates) {
