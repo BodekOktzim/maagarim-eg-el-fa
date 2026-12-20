@@ -23,6 +23,20 @@ import { isLinkedAdmin } from "../access-auth";
 import { allowedWebOrigin, clampByteRange, rangeTotalBytes, setRangeResponseHeaders, setWebCors } from "./web-cors";
 
 let settingsPool: import("pg").Pool | null = null;
+async function fetchRangeWithRetry(target: URL, start: number, end: number) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const response = await fetch(target, { headers: { Range: `bytes=${start}-${end}` } });
+      if (![502, 503, 504].includes(response.status) || attempt === 2) return response;
+    } catch (error) {
+      lastError = error;
+      if (attempt === 2) throw lastError;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300 * (attempt + 1)));
+  }
+  throw lastError instanceof Error ? lastError : new Error("בקשת טווח upstream נכשלה.");
+}
 const requireSearchAuthorization = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
   try {
     if (!settingsPool) return next();
@@ -133,14 +147,14 @@ async function startServer() {
       if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end - start > 8_388_608) { res.status(416).json({ error: "טווח נתונים לא תקין." }); return; }
       let requestedStart = start;
       let requestedEnd = end;
-      let response = await fetch(target, { headers: { Range: `bytes=${requestedStart}-${requestedEnd}` } });
+      let response = await fetchRangeWithRetry(target, requestedStart, requestedEnd);
       if (response.status === 416) {
         const totalBytes = rangeTotalBytes(response.headers.get("content-range"));
         const safeRange = totalBytes === undefined ? null : clampByteRange(start, end, totalBytes);
         if (safeRange) {
           requestedStart = safeRange.start;
           requestedEnd = safeRange.end;
-          response = await fetch(target, { headers: { Range: `bytes=${requestedStart}-${requestedEnd}` } });
+          response = await fetchRangeWithRetry(target, requestedStart, requestedEnd);
         }
       }
       if (!response.ok) {
