@@ -885,7 +885,9 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
     return grams.map((gram) => ({ meta, key: hash32(gram), value: criterion.value, field: criterion.field }));
   });
   const candidates: { meta: ExtensionIndex; key: number; value: string; field: keyof TextSearchCriteria; count: number; ranges: SparseRange[] }[] = [];
-  const textCandidates = await mapLimit(candidateQueries, 32, async (candidate) => {
+	  // Keep index probes parallel, but below the connection pressure that can
+	  // make the protected-range proxy reset browser fetches on the free tier.
+	  const textCandidates = await mapLimit(candidateQueries, 8, async (candidate) => {
     const ranges = await findPostingRanges(candidate.meta, candidate.key);
     const count = ranges.reduce((sum, range) => sum + Math.max(0, range.endOrdinal - range.startOrdinal), 0);
     return { ...candidate, ranges, count };
@@ -895,7 +897,7 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
     const meta = extensions.indexes["age-agron"];
     if (meta) {
       const ageKeys = Array.from({ length: ageRange.max - ageRange.min + 1 }, (_, index) => ageRange.min + index);
-      const ageCandidates = await mapLimit(ageKeys, 32, async (key) => {
+	      const ageCandidates = await mapLimit(ageKeys, 8, async (key) => {
         const ranges = await findPostingRanges(meta, key);
         const count = ranges.reduce((sum, range) => sum + Math.max(0, range.endOrdinal - range.startOrdinal), 0);
         return { meta, key, value: String(key), field: "age" as const, count, ranges };
