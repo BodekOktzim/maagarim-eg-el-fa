@@ -925,10 +925,11 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
       return Array.from(byIndex.values()).flatMap((items) => items.slice(0, 1));
     }
     if (matchMode === "similar") {
-      // One-edit variants can lose several grams. Keep all grams for ordinary
-      // names/cities and cap only long addresses; row-level fuzzy matching
-      // remains authoritative after this bounded candidate pass.
-      const gramLimit = fieldCandidates[0]?.value.length <= 8 ? fieldCandidates.length : 3;
+      // Use only the two rarest grams for names and three for longer text.
+      // Exact rows still contain every queried gram, while this avoids reading
+      // several large posting groups before the authoritative fuzzy matcher.
+      // Both raw and fuzzy-normalized grams are probed above for typo recall.
+      const gramLimit = field === "firstName" || field === "lastName" ? 2 : 3;
       return field === "age" ? fieldCandidates : fieldCandidates.slice(0, gramLimit);
     }
     return fieldCandidates.slice(0, field === "age" ? 120 : 1);
