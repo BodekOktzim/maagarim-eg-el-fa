@@ -1,13 +1,13 @@
 {
-  "buildId": "ea5ec602d82f305215787126971c3e85215c1b76",
-  "version": "ea5ec60",
-  "builtAt": "2026-12-20T02:13:28.118Z",
-  "appBytes": 1770088,
-  "downloadBytes": 630544,
+  "buildId": "7bbb1cbc06338ee69b9b1afaddd39649e44f3647",
+  "version": "7bbb1cb",
+  "builtAt": "2026-12-20T22:23:16.500Z",
+  "appBytes": 1770140,
+  "downloadBytes": 630569,
   "resources": [
     {
-      "url": "/maagarim-eg-el-fa/assets/index-BoJO8jGf.js",
-      "bytes": 630692
+      "url": "/maagarim-eg-el-fa/assets/index-BKE656Gh.js",
+      "bytes": 630744
     },
     {
       "url": "/maagarim-eg-el-fa/assets/index-CjySV2ir.css",
