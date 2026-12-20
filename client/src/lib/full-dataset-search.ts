@@ -469,13 +469,17 @@ async function readFacebookIdGroup(meta: ExtensionIndex, target: bigint, cap: nu
   const range = await findSparseRange(meta, target, 8, 20);
   const count = range.endOrdinal - range.startOrdinal;
   if (count <= 0) return [] as RowPointer[];
-  if (count > cap) throw new Error("נמצאו יותר מדי התאמות מספריות במקור Facebook. צמצמו את החיפוש.");
-  const buffer = await getByteRange(`${INDEX_ROOT}/search-index-full/${meta.indexFile}`, range.startOrdinal * 20, range.endOrdinal * 20 - 1, meta.indexFile);
-  const view = new DataView(buffer);
   const records: RowPointer[] = [];
-  for (let byte = 0; byte + 20 <= buffer.byteLength; byte += 20) {
-    if (view.getBigUint64(byte, true) !== target) continue;
-    records.push({ offset: Number(view.getBigUint64(byte + 8, true)), length: view.getUint32(byte + 16, true) });
+  const chunkRecords = 65_536;
+  for (let start = range.startOrdinal; start < range.endOrdinal; start += chunkRecords) {
+    const end = Math.min(range.endOrdinal, start + chunkRecords);
+    const buffer = await getByteRange(`${INDEX_ROOT}/search-index-full/${meta.indexFile}`, start * 20, end * 20 - 1, meta.indexFile);
+    const view = new DataView(buffer);
+    for (let byte = 0; byte + 20 <= buffer.byteLength; byte += 20) {
+      if (view.getBigUint64(byte, true) !== target) continue;
+      records.push({ offset: Number(view.getBigUint64(byte + 8, true)), length: view.getUint32(byte + 16, true) });
+      if (records.length > cap) throw new Error("נמצאו יותר מדי התאמות מספריות במקור Facebook. צמצמו את החיפוש.");
+    }
   }
   return records;
 }
@@ -878,7 +882,9 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
   if (ageSparseFile) sparseFiles.add(ageSparseFile);
   await Promise.all(Array.from(sparseFiles, (file) => file ? getSparse(file) : Promise.resolve()));
   const candidateQueries = criteriaItems.flatMap((criterion) => {
-    const grams = bigrams(matchMode === "similar" ? normalizeFuzzyToken(criterion.value) : criterion.value);
+    const grams = matchMode === "similar"
+      ? Array.from(new Set([...bigrams(criterion.value), ...bigrams(normalizeFuzzyToken(criterion.value))]))
+      : bigrams(criterion.value);
     if (normalizeText(criterion.value).length < 2) throw new Error("בחיפוש לפי שם או יישוב יש להזין לפחות שתי אותיות.");
     const meta = extensions.indexes[criterion.indexKey];
     if (!meta) return [];
@@ -919,48 +925,22 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
       return Array.from(byIndex.values()).flatMap((items) => items.slice(0, 1));
     }
     if (matchMode === "similar") {
-      // Keep every gram for short names (where spelling variants can remove
-      // one of only two grams); use the two rarest grams for longer values.
-      // The row-level fuzzy matcher remains authoritative.
-      const gramLimit = fieldCandidates[0]?.value.length <= 4 ? fieldCandidates.length : 2;
+      // One-edit variants can lose several grams. Keep all grams for ordinary
+      // names/cities and cap only long addresses; row-level fuzzy matching
+      // remains authoritative after this bounded candidate pass.
+      const gramLimit = fieldCandidates[0]?.value.length <= 8 ? fieldCandidates.length : 3;
       return field === "age" ? fieldCandidates : fieldCandidates.slice(0, gramLimit);
     }
     return fieldCandidates.slice(0, field === "age" ? 120 : 1);
   });
 
 	  if (matchMode === "exact") {
-	    // Use the rarest identifying field as the candidate source. The final
-	    // row-level matcher still checks every requested field, so loading every
-	    // name posting group only adds latency without changing correctness.
-	    const textCandidate = selectedCandidates
-	      .filter((candidate) => ["firstName", "lastName", "city", "address"].includes(candidate.field))
-	      .sort((left, right) => left.count - right.count)[0];
-	    const clauses: { items: typeof selectedCandidates; count: number }[] = textCandidate
-	      ? [{ items: [textCandidate], count: textCandidate.count }]
-	      : [];
-    // A rare name posting already bounds the row scan cheaply. Downloading a
-    // common-city posting as well can be vastly larger than the candidate set;
-    // the final row matcher below still verifies the city exactly.
-    const locationCandidates = selectedCandidates.filter((candidate) => candidate.field === "location")
-      .filter((candidate) => !textCandidate || textCandidate.count > 25_000);
-    if (locationCandidates.length) {
-      const byIndex = new Map<string, typeof locationCandidates>();
-      for (const candidate of locationCandidates) {
-        const indexKey = `${candidate.meta.source}:${candidate.meta.indexFiles?.join(",") ?? candidate.meta.indexFile}`;
-        const list = byIndex.get(indexKey) ?? [];
-        list.push(candidate);
-        byIndex.set(indexKey, list);
-      }
-      const alternatives = Array.from(byIndex.values()).map((items) => items.sort((left, right) => left.count - right.count)[0]);
-      clauses.push({ items: alternatives, count: alternatives.reduce((sum, item) => sum + item.count, 0) });
-    }
-    const ageCandidates = selectedCandidates.filter((candidate) => candidate.field === "age");
-    if (ageCandidates.length && !clauses.length) clauses.push({ items: ageCandidates, count: ageCandidates.reduce((sum, item) => sum + item.count, 0) });
-    // Read all exact clauses and intersect their row pointers before loading source rows.
-    // Choosing only the rarest clause caused common surnames/locations to download
-    // thousands of rows even when the complete name had one exact match.
-    selectedCandidates = clauses.flatMap((clause) => clause.items);
-  }
+	    // Different fields are intersected below, while same-field location
+	    // alternatives remain OR-ed. This preserves exact semantics and sharply
+	    // reduces row downloads for name + surname + city searches.
+	    selectedCandidates = (["firstName", "lastName", "city", "address", "location", "age"] as const)
+	      .flatMap((field) => selectedCandidates.filter((candidate) => candidate.field === field).slice(0, field === "age" ? 120 : 1));
+	  }
 
   const candidateGroups = new Map<string, RowPointer[]>();
   const hasTextCandidates = selectedCandidates.some((candidate) => candidate.field !== "age");
