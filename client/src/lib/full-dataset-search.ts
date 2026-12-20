@@ -916,9 +916,14 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
         list.push(candidate);
         byIndex.set(indexKey, list);
       }
-      return Array.from(byIndex.values()).flatMap((items) => matchMode === "similar" ? items : items.slice(0, 1));
+      return Array.from(byIndex.values()).flatMap((items) => matchMode === "similar" ? items.slice(0, 2) : items.slice(0, 1));
     }
-    if (matchMode === "similar") return field === "age" ? fieldCandidates : fieldCandidates;
+    if (matchMode === "similar") {
+      // The row-level fuzzy matcher remains authoritative. Two rarest grams
+      // per field provide a small candidate union without fetching every gram
+      // posting for common names and cities through the protected proxy.
+      return field === "age" ? fieldCandidates : fieldCandidates.slice(0, 2);
+    }
     return fieldCandidates.slice(0, field === "age" ? 120 : 1);
   });
 
