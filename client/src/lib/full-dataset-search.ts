@@ -919,9 +919,11 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
       return Array.from(byIndex.values()).flatMap((items) => items.slice(0, 1));
     }
     if (matchMode === "similar") {
-      // The row-level fuzzy matcher remains authoritative. The rarest gram
-      // per field keeps protected-proxy requests small for common names/cities.
-      return field === "age" ? fieldCandidates : fieldCandidates.slice(0, 1);
+      // Keep every gram for short names (where spelling variants can remove
+      // one of only two grams); use the two rarest grams for longer values.
+      // The row-level fuzzy matcher remains authoritative.
+      const gramLimit = fieldCandidates[0]?.value.length <= 4 ? fieldCandidates.length : 2;
+      return field === "age" ? fieldCandidates : fieldCandidates.slice(0, gramLimit);
     }
     return fieldCandidates.slice(0, field === "age" ? 120 : 1);
   });
