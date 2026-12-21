@@ -9,10 +9,8 @@ const RAW_INDEX_ROOT = "https://raw.githubusercontent.com/BodekOktzim/maagarim-e
 const INDEX_ROOT = MEDIA_ROOT;
 const SEEK_ROOT = `${import.meta.env.BASE_URL}index-seek`;
 const PROTECTED_API_ROOT = import.meta.env.MODE === "test" ? null : (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
-const SEARCH_DEADLINE_MS = 60_000;
 let publicAccessModePromise: Promise<boolean> | undefined;
 let activeSearchContext: { ticket: string } | null = null;
-let activeSearchDeadline: { controller: AbortController; deadline: number } | null = null;
 export function setSearchContext(ticket: string) { activeSearchContext = { ticket }; }
 export function clearSearchContext() { activeSearchContext = null; }
 
@@ -291,44 +289,13 @@ async function fetchWithRetry(target: string, init: RequestInit | undefined, lab
   let lastError: unknown;
   for (let attempt = 0; attempt < 4; attempt += 1) {
     try {
-      throwIfSearchDeadlineExceeded();
-      return await fetch(target, { ...init, signal: init?.signal ?? activeSearchDeadline?.controller.signal });
+      return await fetch(target, init);
     } catch (error) {
       lastError = error;
-      if (error instanceof DOMException && error.name === "AbortError" && activeSearchDeadline) throw error;
       if (attempt < 3) await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)));
     }
   }
   throw new Error(`${label}: טעינת הנתונים נכשלה זמנית. נסו שוב בעוד כמה שניות.`, { cause: lastError });
-}
-
-function throwIfSearchDeadlineExceeded() {
-  if (activeSearchDeadline && performance.now() >= activeSearchDeadline.deadline) {
-    activeSearchDeadline.controller.abort();
-    throw new Error("החיפוש חרג ממגבלת הזמן של 60 שניות ולא הוחזרו תוצאות חלקיות. נסו חיפוש מדויק יותר.");
-  }
-}
-
-async function runWithSearchDeadline<T>(operation: () => Promise<T>) {
-  if (activeSearchDeadline) return operation();
-  const controller = new AbortController();
-  const deadline = performance.now() + SEARCH_DEADLINE_MS;
-  activeSearchDeadline = { controller, deadline };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation(),
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(new Error("החיפוש חרג ממגבלת הזמן של 60 שניות ולא הוחזרו תוצאות חלקיות. נסו חיפוש מדויק יותר."));
-        }, SEARCH_DEADLINE_MS);
-      }),
-    ]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    if (activeSearchDeadline?.controller === controller) activeSearchDeadline = null;
-  }
 }
 
 async function isPublicSearchMode() {
@@ -477,7 +444,6 @@ async function readPostingGroup(meta: ExtensionIndex, key: number, knownRanges?:
     const chunkRecords = 65_536;
     const chunksPerBatch = 2;
     for (let consumed = 0; consumed < count; consumed += chunkRecords * chunksPerBatch) {
-      throwIfSearchDeadlineExceeded();
       const chunkRanges: { start: number; count: number }[] = [];
       for (let batch = 0; batch < chunksPerBatch && consumed + batch * chunkRecords < count; batch += 1) {
         const chunkStart = range.startOrdinal + consumed + batch * chunkRecords;
@@ -490,7 +456,6 @@ async function readPostingGroup(meta: ExtensionIndex, key: number, knownRanges?:
         if (buffer.byteLength % 16) throw new Error(`טווח אינדקס פגום עבור ${file}.`);
         const view = new DataView(buffer);
         for (let byte = 0; byte < buffer.byteLength; byte += 16) {
-          if ((byte & 0xFFFFF) === 0) throwIfSearchDeadlineExceeded();
           if (view.getUint32(byte, true) !== key) continue;
           records.push({ offset: Number(view.getBigUint64(byte + 4, true)), length: view.getUint32(byte + 12, true) });
         }
@@ -772,7 +737,7 @@ async function searchSourceById(source: IndexSource, normalized: string, blockRe
   return idSourceSearchCache.get(cacheKey)!;
 }
 
-async function searchFullDatasetsByIdImpl(input: string, sourceFilter: SourceFilter = "all"): Promise<SearchHit[]> {
+export async function searchFullDatasetsById(input: string, sourceFilter: SourceFilter = "all"): Promise<SearchHit[]> {
   const normalized = normalizeId(input);
   const cacheKey = `${sourceFilter}:${normalized}`;
   if (!idSearchCache.has(cacheKey)) {
@@ -789,15 +754,9 @@ async function searchFullDatasetsByIdImpl(input: string, sourceFilter: SourceFil
   return idSearchCache.get(cacheKey)!;
 }
 
-export async function searchFullDatasetsById(input: string, sourceFilter: SourceFilter = "all"): Promise<SearchHit[]> {
-  return runWithSearchDeadline(() => searchFullDatasetsByIdImpl(input, sourceFilter));
-}
-
 export async function searchFullDatasetsByIdWithDetails(input: string, sourceFilter: SourceFilter = "all"): Promise<SearchHit[]> {
-  return runWithSearchDeadline(async () => {
-    const hits = await searchFullDatasetsByIdImpl(input, sourceFilter);
-    return sourceFilter === "all" ? attachFacebookMaritalStatus(hits) : hits;
-  });
+  const hits = await searchFullDatasetsById(input, sourceFilter);
+  return sourceFilter === "all" ? attachFacebookMaritalStatus(hits) : hits;
 }
 
 function criteriaForSource(criteria: TextSearchCriteria, sourceKey: SourceKey) {
@@ -886,7 +845,6 @@ async function mapLimit<T, R>(items: T[], limit: number, map: (item: T) => Promi
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (next < items.length) {
-      throwIfSearchDeadlineExceeded();
       const index = next++;
       results[index] = await map(items[index]);
     }
@@ -901,7 +859,6 @@ export function intersectRowPointerGroups(groups: { offset: number; length: numb
   const [smallest, ...others] = maps;
   const intersections: { offset: number; length: number }[] = [];
   smallest.forEach((pointer) => {
-    throwIfSearchDeadlineExceeded();
     let matchesEveryGroup = true;
     for (const group of others) {
       if (!group.has(pointer.offset)) { matchesEveryGroup = false; break; }
@@ -1002,7 +959,6 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
       records: (await readPostingGroup(candidate.meta, candidate.key, candidate.ranges)).records,
     })));
   for (const group of postingGroups) {
-    throwIfSearchDeadlineExceeded();
     const current = candidateGroups.get(group.field) ?? [];
     appendItems(current, group.records);
     candidateGroups.set(group.field, current);
@@ -1014,7 +970,7 @@ async function searchTextInSource(source: IndexSource, criteria: TextSearchCrite
   return hits.filter((hit): hit is SearchHit => Boolean(hit && textMatchesWithinSource(hit, criteria, matchMode)));
 }
 
-async function searchFullDatasetsByTextImpl(criteria: TextSearchCriteria, matchMode: TextMatchMode = "exact", sourceFilter: SourceFilter = "all") {
+export async function searchFullDatasetsByText(criteria: TextSearchCriteria, matchMode: TextMatchMode = "exact", sourceFilter: SourceFilter = "all") {
   const hasText = Boolean(criteria.firstName?.trim() || criteria.lastName?.trim() || criteria.location?.trim() || criteria.city?.trim() || criteria.address?.trim());
   const hasName = Boolean(criteria.firstName?.trim() || criteria.lastName?.trim());
   const age = criteria.age?.trim() ?? "";
@@ -1036,10 +992,6 @@ async function searchFullDatasetsByTextImpl(criteria: TextSearchCriteria, matchM
   return sourceFilter === "all"
     ? applyFacebookDetails(merged, allHits.filter((hit) => hit.sourceKey === "facebook"))
     : keepSelectedSource(merged, sourceFilter);
-}
-
-export async function searchFullDatasetsByText(criteria: TextSearchCriteria, matchMode: TextMatchMode = "exact", sourceFilter: SourceFilter = "all") {
-  return runWithSearchDeadline(() => searchFullDatasetsByTextImpl(criteria, matchMode, sourceFilter));
 }
 
 export async function searchUnifiedQuery(input: string, sourceFilter: SourceFilter = "all", matchMode: TextMatchMode = "exact") {
@@ -1130,7 +1082,7 @@ async function attachFacebookMaritalStatus(hits: SearchHit[]) {
   return applyFacebookDetails(hits, facebookHits);
 }
 
-async function searchFullDatasetsByPhoneImpl(input: string, sourceFilter: SourceFilter = "all") {
+export async function searchFullDatasetsByPhone(input: string, sourceFilter: SourceFilter = "all") {
   const phone = normalizedPhone(input);
   const [manifest, extensions] = await Promise.all([getManifest(), getExtensionManifest()]);
   const all = await Promise.all(manifest.sources.filter((source) => sourceFilter === "all" || source.key === sourceFilter).map(async (source) => {
@@ -1145,11 +1097,7 @@ async function searchFullDatasetsByPhoneImpl(input: string, sourceFilter: Source
   return sourceFilter === "all" ? mergePhoneHits(all.flat()) : keepSelectedSource(all.flat(), sourceFilter);
 }
 
-export async function searchFullDatasetsByPhone(input: string, sourceFilter: SourceFilter = "all") {
-  return runWithSearchDeadline(() => searchFullDatasetsByPhoneImpl(input, sourceFilter));
-}
-
-async function searchFullDatasetsByFacebookIdImpl(input: string, sourceFilter: SourceFilter = "all") {
+export async function searchFullDatasetsByFacebookId(input: string, sourceFilter: SourceFilter = "all") {
   if (sourceFilter !== "all" && sourceFilter !== "facebook") return [];
   const digits = digitsOnly(input);
   if (!/^\d{1,18}$/.test(digits)) throw new Error("יש להזין מזהה Facebook מספרי בן 1–18 ספרות.");
@@ -1161,10 +1109,6 @@ async function searchFullDatasetsByFacebookIdImpl(input: string, sourceFilter: S
   const pointers = await readFacebookIdGroup(meta, target, 100);
   const hits = await Promise.all(pointers.map((pointer) => fetchSourceRow(source, pointer, "")));
   return hits.filter((hit): hit is SearchHit => Boolean(hit)).map((hit) => ({ ...hit, confidence: "facebook-id-match" as const, facebookId: digits }));
-}
-
-export async function searchFullDatasetsByFacebookId(input: string, sourceFilter: SourceFilter = "all") {
-  return runWithSearchDeadline(() => searchFullDatasetsByFacebookIdImpl(input, sourceFilter));
 }
 
 async function getChildren(parentId: string, extensions: ExtensionManifest) {
@@ -1219,10 +1163,6 @@ async function getPeople(ids: string[]) {
 }
 
 export async function searchFamilyTreeById(input: string): Promise<FamilyTreeData> {
-  return runWithSearchDeadline(() => searchFamilyTreeByIdImpl(input));
-}
-
-async function searchFamilyTreeByIdImpl(input: string): Promise<FamilyTreeData> {
   const centralId = normalizeId(input);
   const extensions = await getExtensionManifest();
   const centerHits = await searchFullDatasetsById(centralId);
