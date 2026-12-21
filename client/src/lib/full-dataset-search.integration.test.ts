@@ -280,4 +280,18 @@ describe("synthetic end-to-end search paths and timings", () => {
 
     console.info("Synthetic fixture timings (ms; first request may be cold, later calls use in-memory caches):", JSON.stringify(timings));
   });
+
+  it("cancels an unresolved search at the 60-second deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => undefined)));
+      const search = await import("./full-dataset-search");
+      const pending = search.searchFullDatasetsByText({ firstName: "Synthetic" }, "exact", "agron2006");
+      const rejection = expect(pending).rejects.toThrow("60 שניות");
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
