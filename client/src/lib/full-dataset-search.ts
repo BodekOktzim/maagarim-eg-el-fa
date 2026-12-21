@@ -442,7 +442,10 @@ async function readPostingGroup(meta: ExtensionIndex, key: number, knownRanges?:
     const count = range.endOrdinal - range.startOrdinal;
     if (count <= 0) continue;
     const chunkRecords = 65_536;
-    const chunksPerBatch = 2;
+    // Posting groups can be very large for common Hebrew name bigrams. Read
+    // more independent ranges concurrently; this changes only transfer
+    // scheduling, not which postings or rows are examined.
+    const chunksPerBatch = 8;
     for (let consumed = 0; consumed < count; consumed += chunkRecords * chunksPerBatch) {
       const chunkRanges: { start: number; count: number }[] = [];
       for (let batch = 0; batch < chunksPerBatch && consumed + batch * chunkRecords < count; batch += 1) {
